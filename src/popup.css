@@ -285,10 +285,6 @@ select {
     --status-color: var(--amber);
 }
 
-.status.is-waiting {
-    --status-color: var(--amber);
-}
-
 .status.is-paused {
     --status-color: var(--gray);
 }

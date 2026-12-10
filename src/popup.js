@@ -40,7 +40,12 @@
     let footerResetTimer = null;
 
     function setText(element, text) {
-        if (element) element.textContent = text;
+        /*
+         * Only write when the text actually changes: the status card is an
+         * aria-live region polled every second, and rewriting identical text
+         * makes screen readers re-announce the same status.
+         */
+        if (element && element.textContent !== text) element.textContent = text;
     }
 
     function setChip(text) {

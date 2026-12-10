@@ -366,7 +366,7 @@
          * long video recover from a later manual change while still preventing
          * an immediate apply/revert loop from running forever.
          */
-        if (currentQuality === targetQuality && !mismatch) {
+        if (!mismatch) {
             applyAttempts = 0;
         }
 

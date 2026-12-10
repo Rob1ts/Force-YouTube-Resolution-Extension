@@ -125,6 +125,7 @@ export async function zipDirectory(directory) {
  */
 export function readZip(buffer) {
     if (!Buffer.isBuffer(buffer)) throw new Error('readZip expects a Buffer');
+    if (buffer.length < 22) throw new Error('ZIP end-of-central-directory record not found');
 
     let endOffset = -1;
     for (let index = buffer.length - 22; index >= Math.max(0, buffer.length - 65557); index -= 1) {

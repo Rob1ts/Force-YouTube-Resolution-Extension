@@ -85,7 +85,7 @@ signing it:
 
 1. Open `about:debugging#/runtime/this-firefox`.
 2. Choose **Load Temporary Add-on**.
-3. Select `force-youtube-resolution-firefox-2.0.0.xpi`.
+3. Select `force-youtube-resolution-firefox-2.0.1.xpi`.
 4. Open a YouTube video. Firefox removes temporary add-ons when it restarts.
 
 Use the [AMO listing](https://addons.mozilla.org/en-US/firefox/addon/force-youtube-resolution/)
@@ -97,7 +97,7 @@ Download the latest Chromium package from the
 [**Releases page**](https://github.com/Rob1ts/Force-YouTube-Resolution-Extension/releases/latest).
 The unpacked ZIP is the most reliable installation method:
 
-1. Download and unzip `force-youtube-resolution-chromium-2.0.0.zip`.
+1. Download and unzip `force-youtube-resolution-chromium-2.0.1.zip`.
 2. Open `chrome://extensions` (or `edge://extensions`).
 3. Enable **Developer mode**.
 4. Choose **Load unpacked** and select the unzipped folder.
@@ -116,10 +116,10 @@ Requires Chromium **111 or newer** because the player bridge uses
 
 | Download | Use |
 | --- | --- |
-| `force-youtube-resolution-firefox-2.0.0.xpi` | Firefox 128+ (unsigned; use AMO instead) |
-| `force-youtube-resolution-chromium-2.0.0.crx` | Chromium 111+ |
-| `force-youtube-resolution-chromium-2.0.0.zip` | Chromium unpacked build |
-| `force-youtube-resolution-2.0.0-source.zip` | Complete corresponding source |
+| `force-youtube-resolution-firefox-2.0.1.xpi` | Firefox 128+ (unsigned; use AMO instead) |
+| `force-youtube-resolution-chromium-2.0.1.crx` | Chromium 111+ |
+| `force-youtube-resolution-chromium-2.0.1.zip` | Chromium unpacked build |
+| `force-youtube-resolution-2.0.1-source.zip` | Complete corresponding source |
 
 ### Upgrading from v1.x
 

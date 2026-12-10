@@ -43,7 +43,14 @@ function readVarint(buffer, offset) {
         const byte = buffer[cursor];
         cursor += 1;
         value += (byte & 0x7f) * (2 ** shift);
-        if ((byte & 0x80) === 0) return { value, offset: cursor };
+        if ((byte & 0x80) === 0) {
+            /*
+             * Above 2^53 the float arithmetic above silently rounds, so a
+             * malformed varint would be accepted with a wrong value.
+             */
+            if (!Number.isSafeInteger(value)) break;
+            return { value, offset: cursor };
+        }
         shift += 7;
         if (shift > 49) break;
     }

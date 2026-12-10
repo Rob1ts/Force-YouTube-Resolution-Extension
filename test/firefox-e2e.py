@@ -27,7 +27,6 @@ import os
 import pathlib
 import shutil
 import sys
-import tempfile
 import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -38,7 +37,6 @@ try:
     from selenium.common.exceptions import TimeoutException, WebDriverException
     from selenium.webdriver.firefox.options import Options
     from selenium.webdriver.firefox.service import Service
-    from selenium.webdriver.support.ui import WebDriverWait
 except ImportError:  # pragma: no cover - environment guidance
     print("Selenium for Python is required: pip install selenium", file=sys.stderr)
     raise SystemExit(2)

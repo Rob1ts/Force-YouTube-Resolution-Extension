@@ -1,6 +1,6 @@
 {
   "name": "force-youtube-resolution",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "A secure Firefox and Chromium extension that keeps YouTube at your chosen maximum resolution.",
   "license": "GPL-3.0-only",
