@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 import crypto from 'node:crypto';
 
 const CRX_MAGIC = Buffer.from('Cr24', 'binary');

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 import crypto from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -25,6 +26,10 @@ function extensionIdFromPublicKey(publicKeyDer) {
  * Chrome requires a stable public key for packed CRX builds. The private key is
  * generated once and kept outside the packaged extension in .keys/ (ignored by
  * git). The public key is safe to embed in the manifest.
+ *
+ * Note: the 0o700 / 0o600 modes are honored on POSIX systems only. On Windows
+ * the key file is protected by directory ACLs instead, so do not copy it into
+ * synced or shared folders.
  */
 export async function getOrCreateChromiumKey() {
     await fs.mkdir(KEY_DIR, { recursive: true, mode: 0o700 });

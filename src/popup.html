@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 <html lang="en">
 <head>
     <meta charset="utf-8">
@@ -12,16 +13,16 @@
             <img class="logo" src="icons/icon48.png" width="42" height="42" alt="">
             <div class="hero-copy">
                 <h1>Force YouTube Resolution</h1>
-                <p>Keep YouTube at your chosen quality</p>
+                <p data-i18n="popupSubtitle">Keep YouTube at your chosen quality</p>
             </div>
             <span class="version" id="version" aria-hidden="true"></span>
         </header>
 
-        <section class="panel" aria-label="Settings">
+        <section class="panel" aria-label="Settings" data-i18n-aria-label="settingsLabel">
             <div class="setting-row">
                 <div class="setting-copy">
-                    <span class="setting-title" id="toggleLabel">Force quality</span>
-                    <span class="setting-hint">Overrides YouTube's automatic choice</span>
+                    <span class="setting-title" id="toggleLabel" data-i18n="forceQualityOn">Force quality</span>
+                    <span class="setting-hint" data-i18n="forceQualityHint">Overrides YouTube's automatic choice</span>
                 </div>
                 <button class="switch" id="toggle" type="button" role="switch"
                         aria-checked="true" aria-labelledby="toggleLabel">
@@ -32,32 +33,53 @@
             <div class="divider" aria-hidden="true"></div>
 
             <div class="quality-field">
-                <label class="setting-title" for="quality">Maximum resolution</label>
+                <label class="setting-title" for="quality" data-i18n="maxResolution">Maximum resolution</label>
                 <div class="select-shell">
                     <select id="quality" aria-describedby="qualityHint"></select>
                     <span class="select-arrow" aria-hidden="true"></span>
                 </div>
-                <p class="setting-hint" id="qualityHint">Uses the highest resolution the video offers.</p>
+                <p class="setting-hint" id="qualityHint" data-i18n="qualityHintHighest">Uses the highest resolution the video offers.</p>
+                <p class="setting-hint strict-hint" id="strictHint" hidden data-i18n="strictHintOn">Strict cap is on: titles with nothing at or below your cap are left untouched.</p>
+            </div>
+
+            <div class="divider" aria-hidden="true"></div>
+
+            <div class="overrides-field">
+                <span class="setting-title" data-i18n="overrideTitle">Per-video overrides</span>
+                <p class="setting-hint" id="overrideHint" data-i18n="overrideHint">Pause forcing on this video or its channel. These buttons apply to the current page.</p>
+                <div class="override-actions">
+                    <button class="secondary-button" id="toggleVideoOverride" type="button"
+                            aria-pressed="false" disabled data-i18n="skipVideo">Skip this video</button>
+                    <button class="secondary-button" id="toggleChannelOverride" type="button"
+                            aria-pressed="false" disabled data-i18n="skipChannel">Skip this channel</button>
+                </div>
             </div>
         </section>
 
         <section class="status is-waiting" id="statusCard" aria-live="polite" aria-atomic="true">
             <div class="status-top">
                 <span class="status-dot" aria-hidden="true"></span>
-                <span class="status-title" id="statusTitle">Checking status&hellip;</span>
+                <span class="status-title" id="statusTitle" data-i18n="statusChecking">Checking status&hellip;</span>
                 <span class="status-chip" id="statusChip" hidden></span>
             </div>
-            <p class="status-detail" id="statusDetail">Looking for a YouTube video&hellip;</p>
+            <p class="status-detail" id="statusDetail" data-i18n="statusLooking">Looking for a YouTube video&hellip;</p>
             <div class="status-meta" id="statusMeta" hidden></div>
         </section>
 
         <footer class="footer">
-            <span class="footer-dot" aria-hidden="true"></span>
-            <span id="footerText">Settings are saved automatically</span>
+            <div class="footer-status">
+                <span class="footer-dot" aria-hidden="true"></span>
+                <span id="footerText" data-i18n="footerSaved">Settings are saved automatically</span>
+            </div>
+            <div class="footer-actions">
+                <button class="link-button" id="openOptions" type="button" data-i18n="openOptions">Options</button>
+                <button class="link-button" id="copyDiagnostics" type="button" data-i18n="copyDiagnostics">Copy diagnostics</button>
+            </div>
         </footer>
     </main>
 
     <script src="core.js"></script>
+    <script src="storage.js"></script>
     <script src="popup.js"></script>
 </body>
 </html>

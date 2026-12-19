@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Force YouTube Resolution options</title>
+    <link rel="stylesheet" href="options.css">
+</head>
+<body>
+    <main class="options">
+        <header class="options-hero">
+            <img class="logo" src="icons/icon48.png" width="48" height="48" alt="">
+            <div class="hero-copy">
+                <h1 data-i18n="extName">Force YouTube Resolution</h1>
+                <p data-i18n="optionsSubtitle">Options</p>
+            </div>
+        </header>
+
+        <section class="card" aria-labelledby="strictHeading">
+            <div class="row">
+                <div class="copy">
+                    <h2 class="card-title" id="strictHeading" data-i18n="strictCapLabel">Strict maximum resolution</h2>
+                    <p class="card-hint" data-i18n="strictCapHint">Never use a quality above your maximum resolution. If a video offers only higher qualities, the extension leaves playback alone instead of falling back to a higher level.</p>
+                </div>
+                <button class="switch" id="strictCap" type="button" role="switch"
+                        aria-checked="false" aria-labelledby="strictHeading">
+                    <span class="knob" aria-hidden="true"></span>
+                </button>
+            </div>
+        </section>
+
+        <section class="card" aria-labelledby="overridesHeading">
+            <h2 class="card-title" id="overridesHeading" data-i18n="overridesLabel">Skipped videos and channels</h2>
+            <p class="card-hint" data-i18n="overridesHint">Forcing is paused for these entries. Remove an entry to resume forcing it.</p>
+
+            <h3 class="subhead" data-i18n="videosLabel">Videos</h3>
+            <ul class="override-list" id="videoOverrides"></ul>
+
+            <h3 class="subhead" data-i18n="channelsLabel">Channels</h3>
+            <ul class="override-list" id="channelOverrides"></ul>
+
+            <p class="card-hint sync-note" data-i18n="syncNote">Settings sync across devices when your browser provides extension sync storage. A local copy is kept as a fallback.</p>
+        </section>
+
+        <footer class="options-footer">
+            <span class="footer-dot" aria-hidden="true"></span>
+            <span id="footerText" data-i18n="footerSaved">Settings are saved automatically</span>
+        </footer>
+    </main>
+
+    <script src="core.js"></script>
+    <script src="storage.js"></script>
+    <script src="options.js"></script>
+</body>
+</html>

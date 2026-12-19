@@ -1,16 +1,20 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+// @ts-check
 /*
  * Force YouTube Resolution - isolated content script.
  *
  * Owns extension storage and validates every message that crosses between the
- * popup and the page. The main-world bridge never receives extension APIs and
- * the popup never receives raw page data.
+ * extension pages and the page. The main-world bridge never receives extension
+ * APIs and the popup never receives raw page data. Status is pushed to open
+ * popup ports as it changes instead of being polled once per second.
  */
 (function () {
     'use strict';
 
     const core = globalThis.YTMaxQualityCore;
+    const storage = globalThis.YTMaxQualityStorage;
 
-    if (!core) return;
+    if (!core || !storage) return;
 
     const api = globalThis.browser && globalThis.browser.runtime
         ? globalThis.browser
@@ -19,8 +23,12 @@
     if (!api || !api.runtime || !api.storage) return;
 
     const MESSAGE = core.MESSAGE;
+    const STATUS_WAIT_MS = 400;
+    const openPorts = new Set();
+
     let settings = core.sanitizeSettings(core.DEFAULT_SETTINGS);
     let settingsLoaded = false;
+    let pendingStatusWaiters = null;
     let lastStatus = core.sanitizeStatus({
         state: settings.enabled ? 'waiting' : 'disabled',
         enabled: settings.enabled,
@@ -29,6 +37,7 @@
         currentQuality: null,
         availableHeights: [],
         videoId: null,
+        channelId: null,
         reason: settings.enabled ? 'player-missing' : null
     }, Date.now());
 
@@ -44,8 +53,33 @@
         postToPage(MESSAGE.CONFIG, { settings: settings });
     }
 
+    /*
+     * Resolving waiters only when the page's reply arrives keeps status reads
+     * fresh. A short timeout means a silent page still produces an answer
+     * instead of a hung response.
+     */
+    function flushStatusWaiters() {
+        if (!pendingStatusWaiters) return;
+        const waiters = pendingStatusWaiters;
+        pendingStatusWaiters = null;
+        waiters.forEach(function (resolve) {
+            try {
+                resolve();
+            } catch (_) { /* waiter already gone */ }
+        });
+    }
+
     function requestFreshStatus() {
-        postToPage(MESSAGE.REQUEST_STATUS, {});
+        return new Promise(function (resolve) {
+            if (pendingStatusWaiters) {
+                pendingStatusWaiters.push(resolve);
+                return;
+            }
+
+            pendingStatusWaiters = [resolve];
+            postToPage(MESSAGE.REQUEST_STATUS, {});
+            setTimeout(flushStatusWaiters, STATUS_WAIT_MS);
+        });
     }
 
     function publicStatus() {
@@ -61,6 +95,20 @@
         }
 
         return status;
+    }
+
+    function sendPortStatus(port) {
+        try {
+            port.postMessage({ type: MESSAGE.STATUS, status: publicStatus() });
+        } catch (_) {
+            openPorts.delete(port);
+        }
+    }
+
+    function broadcastStatus() {
+        openPorts.forEach(function (port) {
+            sendPortStatus(port);
+        });
     }
 
     function applyPageStatus(rawStatus) {
@@ -80,13 +128,15 @@
         }
 
         lastStatus = status;
+        flushStatusWaiters();
+        broadcastStatus();
     }
 
     function handlePageMessage(event) {
         if (event.source !== window || event.origin !== location.origin) return;
         if (!core.isBridgeMessage(event.data)) return;
 
-        const data = event.data;
+        const data = /** @type {Record<string, any>} */ (event.data);
 
         if (data.type === MESSAGE.PAGE_READY) {
             if (settingsLoaded) {
@@ -103,8 +153,8 @@
 
     async function loadSettings() {
         try {
-            const stored = await api.storage.local.get(core.DEFAULT_SETTINGS);
-            settings = core.sanitizeSettings(stored);
+            const loaded = await storage.readSettings(api);
+            settings = loaded.settings;
         } catch (_) {
             settings = core.sanitizeSettings(core.DEFAULT_SETTINGS);
         }
@@ -120,31 +170,26 @@
 
         settingsLoaded = true;
         sendConfig();
+        broadcastStatus();
         requestFreshStatus();
     }
 
     function handleStorageChange(changes, areaName) {
-        if (areaName !== 'local') return;
-        if (!changes || (!changes.enabled && !changes.maxQuality)) return;
+        if (!storage.shouldAcceptArea(areaName, api)) return;
+        if (!changes || typeof changes !== 'object') return;
 
-        const nextSettings = core.sanitizeSettings({
-            enabled: changes.enabled ? changes.enabled.newValue : settings.enabled,
-            maxQuality: changes.maxQuality ? changes.maxQuality.newValue : settings.maxQuality
-        });
+        const nextSettings = storage.settingsFromChanges(settings, changes);
+        if (core.settingsEqual(nextSettings, settings)) return;
 
-        const changed = nextSettings.enabled !== settings.enabled ||
-            nextSettings.maxQuality !== settings.maxQuality;
-
+        const wasEnabled = settings.enabled;
         settings = nextSettings;
-
-        if (!changed) return;
 
         if (!settings.enabled) {
             lastStatus.state = 'disabled';
             lastStatus.reason = null;
             lastStatus.targetQuality = null;
             lastStatus.targetHeight = null;
-        } else {
+        } else if (!wasEnabled) {
             lastStatus.state = 'waiting';
             lastStatus.reason = 'player-missing';
             lastStatus.targetQuality = null;
@@ -156,24 +201,70 @@
         lastStatus.updatedAt = Date.now();
 
         sendConfig();
+        broadcastStatus();
         requestFreshStatus();
+    }
+
+    function attachPort(port) {
+        if (!port || port.name !== core.PORT_NAME) return;
+
+        openPorts.add(port);
+
+        if (port.onDisconnect && typeof port.onDisconnect.addListener === 'function') {
+            port.onDisconnect.addListener(function () {
+                openPorts.delete(port);
+            });
+        }
+
+        if (port.onMessage && typeof port.onMessage.addListener === 'function') {
+            port.onMessage.addListener(function (message) {
+                const data = /** @type {Record<string, any>} */ (message);
+                if (!data || typeof data !== 'object' || data.type !== MESSAGE.GET_STATUS) {
+                    return;
+                }
+                if (!settingsLoaded) return;
+                sendConfig();
+                requestFreshStatus();
+            });
+        }
+
+        sendPortStatus(port);
+
+        if (settingsLoaded) {
+            sendConfig();
+            requestFreshStatus();
+        }
     }
 
     window.addEventListener('message', handlePageMessage);
 
+    if (api.runtime.onConnect && typeof api.runtime.onConnect.addListener === 'function') {
+        api.runtime.onConnect.addListener(attachPort);
+    }
+
     api.runtime.onMessage.addListener(function (message, sender, sendResponse) {
         try {
-            if (!message || typeof message !== 'object' || message.type !== MESSAGE.GET_STATUS) {
+            const data = /** @type {Record<string, any>} */ (message);
+            if (!data || typeof data !== 'object' || data.type !== MESSAGE.GET_STATUS) {
                 return;
             }
 
-            /* Ask the page for a fresh reading for the popup's next poll. */
-            requestFreshStatus();
-            sendResponse({ ok: true, status: publicStatus() });
+            /*
+             * Kept as a request/response fallback for tooling and older popup
+             * pages. The live popup uses the port above and receives pushes.
+             */
+            requestFreshStatus().then(function () {
+                try {
+                    sendResponse({ ok: true, status: publicStatus() });
+                } catch (_) { /* channel already closed */ }
+            });
+
+            return true;
         } catch (_) {
             try {
                 sendResponse({ ok: false });
             } catch (_) { /* channel already closed */ }
+            return false;
         }
     });
 

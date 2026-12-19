@@ -1,9 +1,16 @@
 <!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 <html lang="en">
 <head>
     <meta charset="utf-8">
+    <meta itemprop="channelId" content="UC1234567890123456789012">
     <title>Test video - YouTube</title>
     <script>
+        window.__ytmqChannelId = 'UC1234567890123456789012';
+        window.ytInitialPlayerResponse = {
+            videoDetails: { channelId: window.__ytmqChannelId }
+        };
+
         // Collect the status messages the extension broadcasts to the page.
         window.__ytmqStatuses = [];
         window.__ytmqCalls = [];
@@ -84,6 +91,16 @@
 
         window.__ytmqNavigate = function (url) {
             history.pushState({}, '', url);
+            document.dispatchEvent(new Event('yt-navigate-finish'));
+        };
+
+        window.__ytmqSetChannel = function (channelId) {
+            window.__ytmqChannelId = channelId || '';
+            window.ytInitialPlayerResponse = channelId
+                ? { videoDetails: { channelId: channelId } }
+                : {};
+            var meta = document.querySelector('meta[itemprop="channelId"]');
+            if (meta) meta.setAttribute('content', channelId || '');
             document.dispatchEvent(new Event('yt-navigate-finish'));
         };
 

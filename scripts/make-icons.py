@@ -3,6 +3,7 @@
 Usage: python scripts/make-icons.py
 Requires Pillow (only needed when regenerating the checked-in PNGs).
 """
+# SPDX-License-Identifier: GPL-3.0-only
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """End-to-end test for the packaged Firefox extension.
 
 The test serves the same mock YouTube player used by the Chromium Playwright
@@ -9,7 +10,7 @@ world: "MAIN" content script exactly as shipped).
 
 Requirements:
   - Firefox 128 or newer
-  - geckodriver on PATH, or GECKODRIVER pointing to the executable
+  - geckodriver 0.37 or newer on PATH, or let Selenium Manager download it
   - Selenium for Python (pip install selenium)
 
 Usage:
@@ -17,7 +18,7 @@ Usage:
 
 Environment:
   FIREFOX_BINARY  Firefox executable (defaults to common install locations)
-  GECKODRIVER     geckodriver executable (defaults to PATH)
+  GECKODRIVER     geckodriver executable (defaults to PATH/Selenium Manager)
 """
 
 from __future__ import annotations
@@ -46,6 +47,8 @@ FIXTURES = ROOT / "test" / "fixtures"
 VERSION = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
 XPI = ROOT / "dist" / f"force-youtube-resolution-firefox-{VERSION}.xpi"
 ADDON_ID = "force-youtube-resolution@local"
+CHANNEL_A = "UC1234567890123456789012"
+CHANNEL_B = "UCabcdefghijklmnopqrstuv"
 
 
 class FixtureServer(ThreadingHTTPServer):
@@ -104,23 +107,29 @@ def find_geckodriver() -> str | None:
     for candidate in candidates:
         if candidate and pathlib.Path(candidate).is_file():
             return str(candidate)
-    return shutil.which("geckodriver")
+    found = shutil.which("geckodriver")
+    if found:
+        return found
+    return None
 
 
 def make_driver(firefox_binary: str, geckodriver: str | None):
     options = Options()
     options.binary_location = firefox_binary
     options.add_argument("-headless")
-    # Required by Firefox 138+ before Marionette permits chrome context, which
-    # this test uses only to discover the extension's temporary UUID.
-    options.add_argument("-remote-allow-system-access")
     options.set_preference("network.dns.localDomains", "www.youtube.com,youtube.com")
     options.set_preference("network.proxy.type", 0)
     options.set_preference("network.dns.disableIPv6", True)
     options.set_preference("browser.startup.page", 0)
     options.set_preference("browser.startup.homepage", "about:blank")
 
-    service = Service(executable_path=geckodriver) if geckodriver else Service()
+    # Firefox 138+ gates Marionette's chrome context (used only to discover the
+    # temporary extension UUID) behind system access. geckodriver 0.37+ grants
+    # it with its own --allow-system-access flag and rejects passing the old
+    # Firefox --remote-allow-system-access argument as a capability.
+    service_args = ["--allow-system-access"]
+    service = (Service(executable_path=geckodriver, service_args=service_args)
+               if geckodriver else Service(service_args=service_args))
     return webdriver.Firefox(service=service, options=options)
 
 
@@ -160,6 +169,10 @@ def get_calls(driver):
     return driver.execute_script("return window.__ytmqCalls ? window.__ytmqCalls.slice() : [];")
 
 
+def player_call_count(driver):
+    return len([call for call in get_calls(driver) if call.get("type") in ("range", "set")])
+
+
 def range_calls(driver, quality):
     return [call for call in get_calls(driver)
             if call.get("type") == "range" and call.get("min") == quality and call.get("max") == quality]
@@ -175,19 +188,75 @@ def wait_for_quality(driver, quality, timeout=20):
                     timeout, message=f"playback quality {quality}")
 
 
-def wait_for_storage(driver, expected, timeout=10):
-    script = """
-        const wanted = arguments[0];
+def read_storage(driver):
+    return driver.execute_async_script(
+        """
         const done = arguments[arguments.length - 1];
-        browser.storage.local.get(null).then((stored) => {
-            done(Object.entries(wanted).every(([key, value]) => stored[key] === value));
-        }).catch(() => done(false));
-    """
+        Promise.all([
+            browser.storage.local.get(null),
+            browser.storage.sync ? browser.storage.sync.get(null) : Promise.resolve(null)
+        ]).then(([local, sync]) => done({ local, sync }))
+          .catch((error) => done({ error: String(error) }));
+        """
+    )
+
+
+def wait_for_storage(driver, expected, timeout=10, areas=("local", "sync")):
+    """Wait until every listed storage area holds the expected settings."""
 
     def check():
-        return driver.execute_async_script(script, expected)
+        stored = read_storage(driver)
+        if stored.get("error"):
+            return False
+        for area in areas:
+            values = stored.get(area)
+            if values is None:
+                return False
+            for key, value in expected.items():
+                if json.dumps(values.get(key), sort_keys=True) != json.dumps(value, sort_keys=True):
+                    return False
+        return True
 
-    return wait_for(check, timeout, message=f"stored settings {expected}")
+    wait_for(check, timeout, message=f"stored settings {expected} in {areas}")
+
+
+def write_storage(driver, values):
+    """Write settings to both areas, as the extension storage helper does."""
+
+    result = driver.execute_async_script(
+        """
+        const values = arguments[0];
+        const done = arguments[arguments.length - 1];
+        Promise.all([
+            browser.storage.local.set(values),
+            browser.storage.sync ? browser.storage.sync.set(values) : Promise.resolve()
+        ]).then(() => done(true)).catch((error) => done(String(error)));
+        """,
+        values,
+    )
+    if result is not True:
+        raise AssertionError(f"could not write storage: {result}")
+
+
+def switch_to(driver, handle):
+    driver.switch_to.window(handle)
+
+
+def load_popup(driver, popup_handle, popup_url, max_quality, enabled=True):
+    switch_to(driver, popup_handle)
+    driver.get(popup_url)
+    wait_for(lambda: driver.execute_script(
+        """
+        const select = document.getElementById('quality');
+        const toggle = document.getElementById('toggle');
+        if (document.documentElement.dataset.ready !== 'true' || !select || !toggle) return false;
+        return select.value === arguments[0] &&
+            (toggle.getAttribute('aria-checked') === 'true') === arguments[1];
+        """, max_quality, enabled), message="popup settings loaded")
+    return wait_for(lambda: driver.execute_script(
+        "const card = document.getElementById('statusCard'); "
+        "return card && card.dataset.state ? card.dataset.state : null;"
+    ), message="popup status initialized")
 
 
 def set_quality_in_popup(driver, quality):
@@ -195,6 +264,7 @@ def set_quality_in_popup(driver, quality):
         """
         const select = document.getElementById('quality');
         if (!select) throw new Error('quality select is missing');
+        if (select.disabled) throw new Error('quality select is disabled');
         select.value = arguments[0];
         if (select.value !== arguments[0]) throw new Error('quality option is missing');
         select.dispatchEvent(new Event('change', { bubbles: true }));
@@ -213,8 +283,33 @@ def set_enabled_in_popup(driver, enabled):
     wait_for_storage(driver, {"enabled": enabled})
 
 
-def switch_to(driver, handle):
-    driver.switch_to.window(handle)
+def wait_for_popup_active(driver, timeout=10):
+    try:
+        wait_for(lambda: driver.execute_script(
+            """
+            const card = document.getElementById('statusCard');
+            const video = document.getElementById('toggleVideoOverride');
+            const channel = document.getElementById('toggleChannelOverride');
+            return Boolean(card && card.dataset.state === 'active' &&
+                video && !video.disabled && channel && !channel.disabled);
+            """
+        ), timeout, message="popup connected to the YouTube tab")
+    except AssertionError as error:
+        dump = driver.execute_script(
+            """
+            const card = document.getElementById('statusCard');
+            const title = document.getElementById('statusTitle');
+            const detail = document.getElementById('statusDetail');
+            return {
+                state: card ? card.dataset.state : null,
+                title: title ? title.textContent : null,
+                detail: detail ? detail.textContent : null,
+                videoDisabled: document.getElementById('toggleVideoOverride').disabled,
+                channelDisabled: document.getElementById('toggleChannelOverride').disabled
+            };
+            """
+        )
+        raise AssertionError(f"{error}; popup state: {dump}") from None
 
 
 def discover_extension_uuid(driver, timeout=15):
@@ -247,7 +342,7 @@ def run():
     server_thread.start()
 
     print(f"Firefox: {firefox_binary}")
-    print(f"geckodriver: {geckodriver or 'PATH'}")
+    print(f"geckodriver: {geckodriver or 'Selenium Manager'}")
     print(f"Mock YouTube: http://www.youtube.com:{port}/")
 
     driver = make_driver(firefox_binary, geckodriver)
@@ -257,18 +352,35 @@ def run():
         extension = discover_extension_uuid(driver)
         print(f"Extension UUID: {extension['uuid']}")
 
+        popup_url = f"moz-extension://{extension['uuid']}/popup.html"
+        options_url = f"moz-extension://{extension['uuid']}/options.html"
+
         popup_handle = driver.current_window_handle
-        driver.get(f"moz-extension://{extension['uuid']}/popup.html")
+        driver.get(popup_url)
         wait_for(lambda: driver.execute_script(
             f"return document.getElementById('version').textContent === 'v{VERSION}';"
         ), message="popup to initialize")
         wait_for(lambda: driver.execute_script(
             "return document.getElementById('statusCard').dataset.state;"
         ) == "inactive", message="popup disconnected state")
+        wait_for(lambda: driver.execute_script(
+            "const select = document.getElementById('quality');"
+            "const toggle = document.getElementById('toggle');"
+            "return select.value === 'highest' && toggle.getAttribute('aria-checked') === 'true';"
+        ), message="default popup settings")
 
-        print("1. Popup settings persisted through the extension storage API")
+        print("1. Popup settings persist to sync and are mirrored to local")
         set_quality_in_popup(driver, "1080")
         set_enabled_in_popup(driver, True)
+        wait_for_storage(driver, {
+            "enabled": True,
+            "maxQuality": "1080",
+            "strictCap": False,
+            "disabledChannels": [],
+            "disabledVideos": [],
+        })
+        stored = read_storage(driver)
+        assert stored["local"] == stored["sync"], f"storage mirror drifted: {stored}"
 
         print("2. Main-world script receives config and forces 1080p")
         driver.switch_to.new_window("tab")
@@ -281,6 +393,7 @@ def run():
             "targetQuality": "hd1080",
             "preference": "1080",
             "videoId": "TESTVIDEO01",
+            "channelId": CHANNEL_A,
         })
 
         print("3. Manual quality changes are overridden")
@@ -312,8 +425,9 @@ def run():
         driver.execute_script(
             "window.__ytmqSetAvailable(['hd1080', 'hd720', 'large', 'medium']);"
         )
-        switch_to(driver, popup_handle)
+        load_popup(driver, popup_handle, popup_url, "1080")
         set_quality_in_popup(driver, "1440")
+        wait_for_storage(driver, {"maxQuality": "1440"}, areas=("sync", "local"))
         switch_to(driver, video_handle)
         wait_for_range_call(driver, "hd1080")
         wait_for_status(driver, {
@@ -323,32 +437,199 @@ def run():
             "reason": "preference-unavailable",
         })
 
-        # Restore the full quality list and a 1080p cap for the toggle test.
+        print("6. Strict maximum resolution refuses every quality above the cap")
+        driver.switch_to.new_window("tab")
+        options_handle = driver.current_window_handle
+        driver.get(options_url)
+        wait_for(lambda: driver.execute_script(
+            "const strict = document.getElementById('strictCap');"
+            "const videos = document.getElementById('videoOverrides');"
+            "const channels = document.getElementById('channelOverrides');"
+            "return document.documentElement.dataset.ready === 'true' && "
+            "Boolean(strict && videos && channels) && "
+            "strict.getAttribute('aria-checked') === 'false' && "
+            "videos.textContent.includes('No skipped videos.') && "
+            "channels.textContent.includes('No skipped channels.');"
+        ), message="options page defaults")
+
+        driver.find_element("id", "strictCap").click()
+        wait_for_storage(driver, {"strictCap": True})
+        wait_for(lambda: driver.execute_script(
+            "return document.getElementById('strictCap').getAttribute('aria-checked') === 'true';"
+        ), message="strict cap switch on")
+
+        load_popup(driver, popup_handle, popup_url, "1440")
+        set_quality_in_popup(driver, "144")
+        switch_to(driver, video_handle)
+        wait_for_quality(driver, "default")
+        wait_for_status(driver, {
+            "state": "waiting",
+            "reason": "strict-cap-unmet",
+            "targetQuality": None,
+            "preference": "144",
+        })
+        strict_calls = player_call_count(driver)
+        time.sleep(1.3)
+        assert player_call_count(driver) == strict_calls, "strict cap must not call the player"
+        assert driver.execute_script("return window.__ytmqQuality;") == "default"
+
+        print("7. Turning strict cap off falls back to the lowest offered level")
+        switch_to(driver, options_handle)
+        driver.get(options_url)
+        wait_for(lambda: driver.execute_script(
+            "return document.documentElement.dataset.ready === 'true' && "
+            "document.getElementById('strictCap').getAttribute('aria-checked') === 'true';"
+        ), message="strict cap persisted on options page")
+        driver.find_element("id", "strictCap").click()
+        wait_for_storage(driver, {"strictCap": False})
+        switch_to(driver, video_handle)
+        wait_for_quality(driver, "medium")
+        wait_for_status(driver, {
+            "state": "fallback",
+            "targetQuality": "medium",
+            "preference": "144",
+            "reason": "above-limit-fallback",
+        })
+
         driver.execute_script("""
             window.__ytmqSetAvailable([
                 'auto', 'highres', 'hd2160', 'hd1440', 'hd1080', 'hd720',
                 'large', 'medium', 'small', 'tiny'
             ]);
         """)
-        switch_to(driver, popup_handle)
+        load_popup(driver, popup_handle, popup_url, "144")
         set_quality_in_popup(driver, "1080")
         switch_to(driver, video_handle)
         wait_for_quality(driver, "hd1080")
-        wait_for_status(driver, {"state": "active", "targetQuality": "hd1080"})
+        wait_for_status(driver, {"state": "active", "targetQuality": "hd1080", "reason": None})
 
-        print("6. Disabling stops all forcing and re-enabling restores it")
-        switch_to(driver, popup_handle)
-        set_enabled_in_popup(driver, False)
+        print("8. Per-video override pauses forcing and can be removed")
+        load_popup(driver, popup_handle, popup_url, "1080")
+        wait_for_popup_active(driver)
+        driver.find_element("id", "toggleVideoOverride").click()
+        wait_for_storage(driver, {"disabledVideos": ["TESTVIDEO01"]})
+        wait_for(lambda: driver.execute_script(
+            "const card = document.getElementById('statusCard');"
+            "const button = document.getElementById('toggleVideoOverride');"
+            "if (!card || !button) return false;"
+            "return card.dataset.state === 'excluded' && "
+            "button.getAttribute('aria-pressed') === 'true' && "
+            "document.getElementById('statusTitle').textContent === 'Video skipped';"
+        ), message="popup shows the skipped video")
         switch_to(driver, video_handle)
-        wait_for_status(driver, {"state": "disabled", "enabled": False})
-        before = len([c for c in get_calls(driver) if c.get("type") in ("range", "set")])
+        wait_for_status(driver, {
+            "state": "excluded",
+            "reason": "video-excluded",
+            "videoId": "TESTVIDEO01",
+            "channelId": CHANNEL_A,
+        })
+        wait_for_quality(driver, "default")
+
+        excluded_calls = player_call_count(driver)
         driver.execute_script("window.__ytmqSetQuality('hd720');")
         time.sleep(1.2)
         assert driver.execute_script("return window.__ytmqQuality;") == "hd720"
-        after = len([c for c in get_calls(driver) if c.get("type") in ("range", "set")])
-        assert after == before, "disabled extension must not call the player"
+        assert player_call_count(driver) == excluded_calls, "skipped video must not call the player"
 
-        switch_to(driver, popup_handle)
+        load_popup(driver, popup_handle, popup_url, "1080")
+        wait_for(lambda: driver.execute_script(
+            """
+            const card = document.getElementById('statusCard');
+            const video = document.getElementById('toggleVideoOverride');
+            const channel = document.getElementById('toggleChannelOverride');
+            return Boolean(card && card.dataset.state === 'excluded' &&
+                video && !video.disabled && video.getAttribute('aria-pressed') === 'true' &&
+                channel && !channel.disabled);
+            """
+        ), message="popup reconnected with the skipped video")
+        driver.find_element("id", "toggleVideoOverride").click()
+        wait_for_storage(driver, {"disabledVideos": []})
+        switch_to(driver, video_handle)
+        wait_for_quality(driver, "hd1080")
+        wait_for_status(driver, {
+            "state": "active",
+            "targetQuality": "hd1080",
+            "videoId": "TESTVIDEO01",
+            "reason": None,
+        })
+
+        print("9. Per-channel override follows the channel and ignores other channels")
+        load_popup(driver, popup_handle, popup_url, "1080")
+        wait_for_popup_active(driver)
+        driver.find_element("id", "toggleChannelOverride").click()
+        wait_for_storage(driver, {"disabledChannels": [CHANNEL_A]})
+        wait_for(lambda: driver.execute_script(
+            "const card = document.getElementById('statusCard');"
+            "const button = document.getElementById('toggleChannelOverride');"
+            "if (!card || !button) return false;"
+            "return card.dataset.state === 'excluded' && "
+            "button.getAttribute('aria-pressed') === 'true' && "
+            "document.getElementById('statusTitle').textContent === 'Channel skipped';"
+        ), message="popup shows the skipped channel")
+        switch_to(driver, video_handle)
+        wait_for_status(driver, {
+            "state": "excluded",
+            "reason": "channel-excluded",
+            "videoId": "TESTVIDEO01",
+            "channelId": CHANNEL_A,
+        })
+        wait_for_quality(driver, "default")
+
+        driver.execute_script("window.__ytmqNavigate('/watch?v=SECONDVIDEO');")
+        wait_for_status(driver, {
+            "state": "excluded",
+            "reason": "channel-excluded",
+            "videoId": "SECONDVIDEO",
+            "channelId": CHANNEL_A,
+        })
+        wait_for_quality(driver, "default")
+
+        driver.execute_script("window.__ytmqSetChannel(arguments[0]);", CHANNEL_B)
+        wait_for_quality(driver, "hd1080")
+        wait_for_status(driver, {
+            "state": "active",
+            "targetQuality": "hd1080",
+            "videoId": "SECONDVIDEO",
+            "channelId": CHANNEL_B,
+        })
+
+        print("10. Options page lists and removes stored overrides")
+        switch_to(driver, options_handle)
+        driver.get(options_url)
+        wait_for(lambda: driver.execute_script(
+            "return document.documentElement.dataset.ready === 'true' && "
+            "document.getElementById('channelOverrides').textContent.includes(arguments[0]);",
+            CHANNEL_A,
+        ), message="channel override listed on options page")
+        driver.find_element("css selector", "#channelOverrides .remove-button").click()
+        wait_for_storage(driver, {"disabledChannels": []})
+        wait_for(lambda: driver.execute_script(
+            "return document.getElementById('channelOverrides').textContent.trim() === 'No skipped channels.';"
+        ), message="channel override removed from options page")
+        switch_to(driver, video_handle)
+        driver.execute_script("window.__ytmqSetChannel(arguments[0]);", CHANNEL_A)
+        wait_for_quality(driver, "hd1080")
+        wait_for_status(driver, {
+            "state": "active",
+            "targetQuality": "hd1080",
+            "videoId": "SECONDVIDEO",
+            "channelId": CHANNEL_A,
+        })
+
+        print("11. Disabling stops all forcing and re-enabling restores it")
+        load_popup(driver, popup_handle, popup_url, "1080")
+        wait_for_popup_active(driver)
+        set_enabled_in_popup(driver, False)
+        switch_to(driver, video_handle)
+        wait_for_status(driver, {"state": "disabled", "enabled": False})
+        wait_for_quality(driver, "default")
+        before = player_call_count(driver)
+        driver.execute_script("window.__ytmqSetQuality('hd720');")
+        time.sleep(1.2)
+        assert driver.execute_script("return window.__ytmqQuality;") == "hd720"
+        assert player_call_count(driver) == before, "disabled extension must not call the player"
+
+        load_popup(driver, popup_handle, popup_url, "1080", enabled=False)
         set_enabled_in_popup(driver, True)
         switch_to(driver, video_handle)
         wait_for_quality(driver, "hd1080")
@@ -356,22 +637,29 @@ def run():
             "state": "active", "enabled": True, "targetQuality": "hd1080"
         })
 
-        print("7. SPA navigation is detected and the new video is forced")
-        driver.execute_script("window.__ytmqNavigate('/watch?v=SECONDVIDEO');")
-        wait_for_status(driver, {"videoId": "SECONDVIDEO"})
+        print("12. SPA navigation is detected and the new video is forced")
+        driver.execute_script("window.__ytmqNavigate('/watch?v=THIRDVIDEO1');")
+        wait_for_status(driver, {"videoId": "THIRDVIDEO1"})
         wait_for_quality(driver, "hd1080")
 
-        print("8. Leaving the video page pauses forcing")
+        print("13. Leaving the video page pauses forcing")
         driver.execute_script("window.__ytmqNavigate('/');")
         wait_for_status(driver, {"state": "inactive", "reason": "not-video"})
 
-        print("9. Invalid storage values are sanitized back to the default")
-        driver.execute_script("window.__ytmqNavigate('/watch?v=THIRDVIDEO1');")
+        print("14. Invalid storage values in both areas are sanitized back to defaults")
+        driver.execute_script("window.__ytmqNavigate('/watch?v=FOURTHVIDEO1');")
         wait_for_quality(driver, "hd1080")
-        switch_to(driver, popup_handle)
-        driver.execute_script(
-            "return browser.storage.local.set({ maxQuality: '\"><img src=x onerror=alert(1)>' });"
-        )
+        load_popup(driver, popup_handle, popup_url, "1080")
+        wait_for_popup_active(driver)
+        wait_for_storage(driver, {"maxQuality": "1080", "strictCap": False})
+        stored = read_storage(driver)
+        assert stored["local"] == stored["sync"], "storage mirror drifted before invalid write"
+        invalid = '\"><img src=x onerror=alert(1)>'
+        write_storage(driver, {"maxQuality": invalid})
+        wait_for_storage(driver, {"maxQuality": invalid})
+        stored = read_storage(driver)
+        assert stored["local"]["maxQuality"] == invalid
+        assert stored["sync"]["maxQuality"] == invalid
         switch_to(driver, video_handle)
         wait_for_range_call(driver, "highres")
         wait_for_quality(driver, "highres")
@@ -386,8 +674,8 @@ def run():
         )
         assert renderer_errors == [], f"page errors: {renderer_errors}"
 
-        print("\nFirefox E2E passed: popup storage -> content bridge -> MAIN-world "
-              "player control, ads, fallback, toggle, navigation, sanitization.")
+        print("\nFirefox E2E passed: synced storage, popup port, strict cap, per-video "
+              "and per-channel overrides, options page, toggle, navigation and sanitization.")
     finally:
         try:
             driver.quit()

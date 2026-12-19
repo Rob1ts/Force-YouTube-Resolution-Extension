@@ -1,0 +1,406 @@
+{
+  "extName": {
+    "message": "Force YouTube Resolution",
+    "description": "Extension name shown in the popup title bar."
+  },
+  "popupSubtitle": {
+    "message": "Keep YouTube at your chosen quality",
+    "description": "Subtitle under the extension name in the popup header."
+  },
+  "settingsLabel": {
+    "message": "Settings",
+    "description": "Accessible label for the settings panel."
+  },
+  "forceQualityOn": {
+    "message": "Force quality",
+    "description": "Label of the on/off switch while enforcement is enabled."
+  },
+  "forceQualityOff": {
+    "message": "Force quality (off)",
+    "description": "Label of the on/off switch while enforcement is disabled."
+  },
+  "forceQualityHint": {
+    "message": "Overrides YouTube's automatic choice",
+    "description": "Short hint under the on/off switch."
+  },
+  "maxResolution": {
+    "message": "Maximum resolution",
+    "description": "Label of the resolution selector."
+  },
+  "qualityHintOff": {
+    "message": "Turn on Force quality to apply a resolution cap.",
+    "description": "Hint shown when the extension is switched off."
+  },
+  "qualityHintHighest": {
+    "message": "Uses the highest resolution the video offers.",
+    "description": "Hint shown when the cap is set to the highest available quality."
+  },
+  "qualityHintCap": {
+    "message": "Never goes above {quality}. Falls back to the next best available quality.",
+    "description": "Hint shown when a specific resolution cap is selected. {quality} is replaced with the resolution label."
+  },
+  "statusChecking": {
+    "message": "Checking status…",
+    "description": "Placeholder status title before the first reading arrives."
+  },
+  "statusLooking": {
+    "message": "Looking for a YouTube video…",
+    "description": "Placeholder status detail before the first reading arrives."
+  },
+  "footerSaved": {
+    "message": "Settings are saved automatically",
+    "description": "Footer text in the normal state."
+  },
+  "footerLoadError": {
+    "message": "Couldn't load saved settings",
+    "description": "Footer text when reading stored settings fails."
+  },
+  "footerSaveError": {
+    "message": "Couldn't save settings",
+    "description": "Footer text when writing settings fails."
+  },
+  "pref_highest": {
+    "message": "Highest available",
+    "description": "Resolution option that uses the best quality the video offers."
+  },
+  "pref_4320": {
+    "message": "4320p (8K)",
+    "description": "Resolution option for 4320p."
+  },
+  "pref_2880": {
+    "message": "2880p (5K)",
+    "description": "Resolution option for 2880p."
+  },
+  "pref_2160": {
+    "message": "2160p (4K)",
+    "description": "Resolution option for 2160p."
+  },
+  "pref_1440": {
+    "message": "1440p (2K)",
+    "description": "Resolution option for 1440p."
+  },
+  "pref_1080": {
+    "message": "1080p (Full HD)",
+    "description": "Resolution option for 1080p."
+  },
+  "pref_720": {
+    "message": "720p (HD)",
+    "description": "Resolution option for 720p."
+  },
+  "pref_480": {
+    "message": "480p",
+    "description": "Resolution option for 480p."
+  },
+  "pref_360": {
+    "message": "360p",
+    "description": "Resolution option for 360p."
+  },
+  "pref_240": {
+    "message": "240p",
+    "description": "Resolution option for 240p."
+  },
+  "pref_144": {
+    "message": "144p",
+    "description": "Resolution option for 144p."
+  },
+  "quality_highres": {
+    "message": "4320p (8K)",
+    "description": "Label for YouTube's highres quality."
+  },
+  "quality_hd2880": {
+    "message": "2880p (5K)",
+    "description": "Label for YouTube's hd2880 quality."
+  },
+  "quality_hd2160": {
+    "message": "2160p (4K)",
+    "description": "Label for YouTube's hd2160 quality."
+  },
+  "quality_hd1440": {
+    "message": "1440p (2K)",
+    "description": "Label for YouTube's hd1440 quality."
+  },
+  "quality_hd1080": {
+    "message": "1080p (Full HD)",
+    "description": "Label for YouTube's hd1080 quality."
+  },
+  "quality_hd720": {
+    "message": "720p (HD)",
+    "description": "Label for YouTube's hd720 quality."
+  },
+  "quality_large": {
+    "message": "480p",
+    "description": "Label for YouTube's large quality."
+  },
+  "quality_medium": {
+    "message": "360p",
+    "description": "Label for YouTube's medium quality."
+  },
+  "quality_small": {
+    "message": "240p",
+    "description": "Label for YouTube's small quality."
+  },
+  "quality_tiny": {
+    "message": "144p",
+    "description": "Label for YouTube's tiny quality."
+  },
+  "qualityUnknown": {
+    "message": "unknown quality",
+    "description": "Shown when a quality identifier cannot be mapped to a label."
+  },
+  "stateActiveTitle": {
+    "message": "Active",
+    "description": "Status title when the chosen resolution is playing."
+  },
+  "stateFallbackTitle": {
+    "message": "Active · fallback",
+    "description": "Status title when a lower quality is used because the chosen one is unavailable."
+  },
+  "activeSwitching": {
+    "message": "Switching from {current} to {target}.",
+    "description": "Status detail while the player moves to the chosen quality."
+  },
+  "activeAuto": {
+    "message": "YouTube is set to auto; enforcing {target}.",
+    "description": "Status detail when YouTube reports automatic quality."
+  },
+  "activePlaying": {
+    "message": "Playing at {target}.",
+    "description": "Status detail when the chosen quality is playing."
+  },
+  "activeGeneric": {
+    "message": "Forcing your selected maximum resolution.",
+    "description": "Fallback status detail when no target is known yet."
+  },
+  "fallbackUnavailable": {
+    "message": "Your selected resolution is not available for this video.",
+    "description": "Status detail when no target quality could be chosen."
+  },
+  "fallbackUsingLower": {
+    "message": "{selected} is not available for this video; using {target}.",
+    "description": "Status detail when the cap is higher than any offered quality."
+  },
+  "fallbackUsingLowest": {
+    "message": "{selected} is not offered; using the lowest available quality, {target}.",
+    "description": "Status detail when every offered quality is above the cap."
+  },
+  "fallbackClosest": {
+    "message": "Using {target}, the closest available quality.",
+    "description": "Status detail when a nearby quality is used instead of the cap."
+  },
+  "statePausedTitle": {
+    "message": "Extension paused",
+    "description": "Status title when the extension is switched off."
+  },
+  "statePausedDetail": {
+    "message": "Turn on Force quality to apply your selected resolution.",
+    "description": "Status detail when the extension is switched off."
+  },
+  "chipOff": {
+    "message": "OFF",
+    "description": "Small status chip shown while the extension is switched off."
+  },
+  "waitingConnectingTitle": {
+    "message": "Connecting to YouTube…",
+    "description": "Status title while the player is being located."
+  },
+  "waitingConnectingDetail": {
+    "message": "The extension is looking for the video player.",
+    "description": "Status detail while the player is being located."
+  },
+  "waitingAdTitle": {
+    "message": "Ad playing",
+    "description": "Status title while an advertisement is playing."
+  },
+  "waitingAdDetail": {
+    "message": "Your resolution will be restored when the ad ends.",
+    "description": "Status detail while an advertisement is playing."
+  },
+  "waitingPlayerTitle": {
+    "message": "Waiting for player",
+    "description": "Status title when no player element exists yet."
+  },
+  "waitingPlayerDetail": {
+    "message": "Start or resume the video; the extension will take over.",
+    "description": "Status detail when no player element exists yet."
+  },
+  "waitingMetadataTitle": {
+    "message": "Reading video quality…",
+    "description": "Status title while quality options are still loading."
+  },
+  "waitingMetadataDetail": {
+    "message": "The player is still loading its quality options.",
+    "description": "Status detail while quality options are still loading."
+  },
+  "inactiveTitle": {
+    "message": "No video detected",
+    "description": "Status title when the current tab is not a video page."
+  },
+  "inactiveDetail": {
+    "message": "Open a YouTube video to activate the extension.",
+    "description": "Status detail when the current tab is not a video page."
+  },
+  "errorTitle": {
+    "message": "Couldn't change quality",
+    "description": "Status title when the player keeps refusing the requested quality."
+  },
+  "errorWithTarget": {
+    "message": "YouTube refused {target}. Try a lower resolution or reload the video.",
+    "description": "Status detail when the player refuses a known target quality."
+  },
+  "errorGeneric": {
+    "message": "Try a lower resolution or reload the video.",
+    "description": "Status detail when the player refuses an unknown target quality."
+  },
+  "metaPlaying": {
+    "message": "Playing",
+    "description": "Label of the row that shows the quality currently playing."
+  },
+  "metaAuto": {
+    "message": "auto (not reported)",
+    "description": "Shown when YouTube reports automatic quality instead of a concrete one."
+  },
+  "metaAvailable": {
+    "message": "Available",
+    "description": "Label of the row that lists the qualities the video offers."
+  },
+  "disconnectedTitle": {
+    "message": "Reload this page",
+    "description": "Status title when the content script is missing on a YouTube tab."
+  },
+  "disconnectedDetail": {
+    "message": "The extension was installed or updated. Reload YouTube to activate it.",
+    "description": "Status detail when the content script is missing on a YouTube tab."
+  },
+  "notYouTubeTitle": {
+    "message": "Open a YouTube video",
+    "description": "Status title when the active tab is not a YouTube page."
+  },
+  "notYouTubeDetail": {
+    "message": "This extension only runs on youtube.com.",
+    "description": "Status detail when the active tab is not a YouTube page."
+  },
+  "skipVideo": {
+    "message": "Skip this video",
+    "description": "Button label that pauses forcing for the current video."
+  },
+  "skipChannel": {
+    "message": "Skip this channel",
+    "description": "Button label that pauses forcing for the current channel."
+  },
+  "forceVideoAgain": {
+    "message": "Force this video",
+    "description": "Button label that resumes forcing for a skipped video."
+  },
+  "forceChannelAgain": {
+    "message": "Force this channel",
+    "description": "Button label that resumes forcing for a skipped channel."
+  },
+  "overrideTitle": {
+    "message": "Per-video overrides",
+    "description": "Heading above the popup buttons for skipping the current video or channel."
+  },
+  "overrideHint": {
+    "message": "Pause forcing on this video or its channel. These buttons apply to the current page.",
+    "description": "Explains what the per-video and per-channel override buttons do."
+  },
+  "strictHintOn": {
+    "message": "Strict cap is on: titles with nothing at or below your cap are left untouched.",
+    "description": "Short note in the popup when strict maximum resolution is enabled."
+  },
+  "excludedVideoTitle": {
+    "message": "Video skipped",
+    "description": "Status title when forcing is paused for the current video."
+  },
+  "excludedVideoDetail": {
+    "message": "YouTube controls quality on this video. Use the button above to force it again.",
+    "description": "Status detail when forcing is paused for the current video."
+  },
+  "excludedChannelTitle": {
+    "message": "Channel skipped",
+    "description": "Status title when forcing is paused for the current channel."
+  },
+  "excludedChannelDetail": {
+    "message": "YouTube controls quality on this channel. Use the button above to force it again.",
+    "description": "Status detail when forcing is paused for the current channel."
+  },
+  "waitingStrictTitle": {
+    "message": "Strict cap not met",
+    "description": "Status title when strict maximum resolution prevents choosing any offered quality."
+  },
+  "waitingStrictDetail": {
+    "message": "This video offers nothing at or below {quality}. Nothing above the cap is used.",
+    "description": "Status detail when strict maximum resolution prevents choosing any offered quality."
+  },
+  "openOptions": {
+    "message": "Options",
+    "description": "Footer link that opens the options page."
+  },
+  "copyDiagnostics": {
+    "message": "Copy diagnostics",
+    "description": "Footer button that copies sanitized popup diagnostics as JSON."
+  },
+  "footerDiagnosticsCopied": {
+    "message": "Diagnostics copied to clipboard",
+    "description": "Footer confirmation after diagnostics are copied."
+  },
+  "footerDiagnosticsError": {
+    "message": "Couldn't copy diagnostics",
+    "description": "Footer error when copying diagnostics fails."
+  },
+  "footerOptionsError": {
+    "message": "Couldn't open options",
+    "description": "Footer error when the options page cannot be opened."
+  },
+  "optionsDocumentTitle": {
+    "message": "Force YouTube Resolution options",
+    "description": "Browser tab title of the options page."
+  },
+  "optionsSubtitle": {
+    "message": "Options",
+    "description": "Subtitle under the extension name on the options page."
+  },
+  "strictCapLabel": {
+    "message": "Strict maximum resolution",
+    "description": "Label of the strict maximum resolution switch on the options page."
+  },
+  "strictCapHint": {
+    "message": "Never use a quality above your maximum resolution. If a video offers only higher qualities, the extension leaves playback alone instead of falling back to a higher level.",
+    "description": "Explanation of strict maximum resolution on the options page."
+  },
+  "overridesLabel": {
+    "message": "Skipped videos and channels",
+    "description": "Heading for the override lists on the options page."
+  },
+  "overridesHint": {
+    "message": "Forcing is paused for these entries. Remove an entry to resume forcing it.",
+    "description": "Explanation of the skipped videos and channels lists."
+  },
+  "videosLabel": {
+    "message": "Videos",
+    "description": "Subheading for skipped videos on the options page."
+  },
+  "channelsLabel": {
+    "message": "Channels",
+    "description": "Subheading for skipped channels on the options page."
+  },
+  "overridesNoVideos": {
+    "message": "No skipped videos.",
+    "description": "Empty state for the skipped videos list."
+  },
+  "overridesNoChannels": {
+    "message": "No skipped channels.",
+    "description": "Empty state for the skipped channels list."
+  },
+  "removeOverride": {
+    "message": "Remove",
+    "description": "Button that removes a skipped video or channel from the options page."
+  },
+  "removeOverrideLabel": {
+    "message": "Remove {item}",
+    "description": "Accessible label for a remove button. {item} is the video or channel identifier."
+  },
+  "syncNote": {
+    "message": "Settings sync across devices when your browser provides extension sync storage. A local copy is kept as a fallback.",
+    "description": "Note on the options page explaining settings sync and the local fallback."
+  }
+}

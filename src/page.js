@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+// @ts-check
 /*
  * Force YouTube Resolution - main-world player bridge.
  *
@@ -17,8 +19,7 @@
     const VERIFY_DELAY_MS = 500;
     const SCAN_WINDOW_MS = 30000;
     const REASSERT_WINDOW_MS = 12000;
-    const MAX_APPLY_ATTEMPTS = 20;
-    const URL_CHECK_INTERVAL_MS = 1000;
+    const URL_CHECK_INTERVAL_MS = 5000;
     const QUALITY_WATCH_INTERVAL_MS = 1000;
 
     const MESSAGE = core.MESSAGE;
@@ -28,12 +29,18 @@
 
     let scanTimer = null;
     let scanDeadline = 0;
+    let applyingQuality = false;
+    let releasingQuality = false;
     let applyAttempts = 0;
+    let nextApplyAt = 0;
+    let mismatchSince = 0;
     let appliedForTarget = false;
+    let extensionApplied = false;
     let targetQuality = null;
     let player = null;
     let playerClassObserver = null;
     let wasAdShowing = false;
+    let activeExclusionReason = null;
 
     let currentVideoId = null;
     let lastPublishedSignature = '';
@@ -70,6 +77,58 @@
         }
     }
 
+    /*
+     * Channel identity comes from YouTube's own player response when present,
+     * with a conservative DOM fallback for owner links. Only sanitized IDs or
+     * handles cross the bridge.
+     */
+    function getChannelId() {
+        try {
+            const initial = globalThis.ytInitialPlayerResponse;
+            const details = initial && initial.videoDetails;
+            const fromDetails = core.sanitizeChannelId(details && details.channelId);
+            if (fromDetails) return fromDetails;
+        } catch (_) { /* fall through to the DOM */ }
+
+        try {
+            const meta = document.querySelector('meta[itemprop="channelId"]');
+            if (meta) {
+                const fromMeta = core.sanitizeChannelId(meta.getAttribute('content'));
+                if (fromMeta) return fromMeta;
+            }
+
+            const links = document.querySelectorAll(
+                'ytd-watch-metadata #owner a[href], #owner #channel-name a[href], ' +
+                '#upload-info #channel-name a[href]'
+            );
+            for (let index = 0; index < links.length; index += 1) {
+                const href = links[index].getAttribute('href') || '';
+                const idMatch = href.match(/^\/channel\/(UC[A-Za-z0-9_-]{22})(?:\/|$)/);
+                if (idMatch) {
+                    const id = core.sanitizeChannelId(idMatch[1]);
+                    if (id) return id;
+                }
+                const handleMatch = href.match(/^\/(@[A-Za-z0-9._-]{3,30})(?:\/|$)/);
+                if (handleMatch) {
+                    const handle = core.sanitizeChannelId(handleMatch[1]);
+                    if (handle) return handle;
+                }
+            }
+        } catch (_) { /* no channel metadata available */ }
+
+        return null;
+    }
+
+    function currentExclusionReason() {
+        return core.getExclusionReason(settings, getVideoId(), getChannelId());
+    }
+
+    function reasonForChoice(choice) {
+        if (choice.exact) return null;
+        if (choice.aboveLimit) return 'above-limit-fallback';
+        return 'preference-unavailable';
+    }
+
     function isYouTubeHost() {
         try {
             return /(^|\.)youtube\.com$/i.test(location.hostname);
@@ -90,9 +149,10 @@
         }
     }
 
+    /** @returns {PlayerElement | null} */
     function getPlayer() {
         try {
-            const element = document.getElementById('movie_player');
+            const element = /** @type {PlayerElement | null} */ (document.getElementById('movie_player'));
             if (!element) return null;
             if (typeof element.getAvailableQualityLevels !== 'function') return null;
             if (typeof element.setPlaybackQuality !== 'function' &&
@@ -144,6 +204,8 @@
     }
 
     function applyQuality(playerElement, quality) {
+        if (applyingQuality) return false;
+        applyingQuality = true;
         let applied = false;
 
         /*
@@ -151,22 +213,62 @@
          * from drifting back to "auto". setPlaybackQuality is kept as a legacy
          * fallback for older player builds. Each call is isolated so a failure
          * of one does not prevent the other from being attempted.
+         *
+         * A player may dispatch quality-change events synchronously from these
+         * calls. The re-entrancy guard keeps those events from starting a
+         * second scan while this call is still in flight.
          */
-        if (typeof playerElement.setPlaybackQualityRange === 'function') {
-            try {
-                playerElement.setPlaybackQualityRange(quality, quality);
-                applied = true;
-            } catch (_) { /* try the legacy method */ }
-        }
+        try {
+            if (typeof playerElement.setPlaybackQualityRange === 'function') {
+                try {
+                    playerElement.setPlaybackQualityRange(quality, quality);
+                    applied = true;
+                } catch (_) { /* try the legacy method */ }
+            }
 
-        if (typeof playerElement.setPlaybackQuality === 'function') {
-            try {
-                playerElement.setPlaybackQuality(quality);
-                applied = true;
-            } catch (_) { /* nothing else to try */ }
+            if (typeof playerElement.setPlaybackQuality === 'function') {
+                try {
+                    playerElement.setPlaybackQuality(quality);
+                    applied = true;
+                } catch (_) { /* nothing else to try */ }
+            }
+        } finally {
+            applyingQuality = false;
         }
 
         return applied;
+    }
+
+    /*
+     * Hand the player back to YouTube when the user turns enforcement off.
+     * Without this the player stays pinned at the last forced quality, which
+     * makes the toggle look like it did nothing.
+     */
+    function releaseQuality(playerElement) {
+        if (!playerElement || releasingQuality) return;
+        releasingQuality = true;
+
+        try {
+            try {
+                if (typeof playerElement.setPlaybackQualityRange === 'function') {
+                    playerElement.setPlaybackQualityRange('default', 'default');
+                }
+            } catch (_) { /* older player builds */ }
+
+            try {
+                if (typeof playerElement.setPlaybackQuality === 'function') {
+                    playerElement.setPlaybackQuality('default');
+                }
+            } catch (_) { /* nothing else to try */ }
+        } finally {
+            releasingQuality = false;
+        }
+    }
+
+    function resetApplyBackoff() {
+        applyAttempts = 0;
+        nextApplyAt = 0;
+        mismatchSince = 0;
     }
 
     function disconnectPlayerObserver() {
@@ -181,6 +283,7 @@
 
         player = playerElement;
         appliedForTarget = false;
+        resetApplyBackoff();
         wasAdShowing = isAdShowing(playerElement);
         disconnectPlayerObserver();
 
@@ -190,6 +293,7 @@
             playerClassObserver = new MutationObserver(function () {
                 const adShowing = isAdShowing(playerElement);
                 if (wasAdShowing && !adShowing) {
+                    resetApplyBackoff();
                     scanDeadline = Math.max(scanDeadline, Date.now() + REASSERT_WINDOW_MS);
                     scheduleScan(150);
                 }
@@ -226,9 +330,9 @@
         const currentQuality = playerElement && state !== 'disabled' && state !== 'inactive'
             ? readCurrentQuality(playerElement)
             : null;
-        const usePlayerChoice = state !== 'disabled' && state !== 'inactive';
+        const usePlayerChoice = state !== 'disabled' && state !== 'inactive' && state !== 'excluded';
         const choice = usePlayerChoice
-            ? core.chooseQuality(available, settings.maxQuality)
+            ? core.chooseQuality(available, settings.maxQuality, settings.strictCap)
             : { level: null };
         const target = usePlayerChoice ? (choice.level ? choice.level.id : targetQuality) : null;
 
@@ -240,6 +344,7 @@
             currentQuality: currentQuality,
             availableHeights: available,
             videoId: getVideoId(),
+            channelId: getChannelId(),
             reason: reason
         }, Date.now());
     }
@@ -254,6 +359,7 @@
             status.currentQuality || '',
             status.availableHeights.join(','),
             status.videoId || '',
+            status.channelId || '',
             status.reason || ''
         ].join('|');
 
@@ -262,7 +368,38 @@
         postToContent(MESSAGE.STATUS, { status: status });
     }
 
+    function enterExcluded(reason) {
+        if (activeExclusionReason !== reason) {
+            activeExclusionReason = reason;
+            extensionApplied = false;
+            targetQuality = null;
+            appliedForTarget = false;
+            const playerElement = getPlayer();
+            if (playerElement) releaseQuality(playerElement);
+        }
+
+        stopScanning();
+        targetQuality = null;
+        appliedForTarget = false;
+        resetApplyBackoff();
+        disconnectPlayerObserver();
+        player = null;
+        publishStatus('excluded', reason, true);
+    }
+
     function publishPlayerState(force) {
+        if (!isVideoPage()) {
+            publishInactive('not-video');
+            return;
+        }
+
+        const exclusion = currentExclusionReason();
+        if (exclusion) {
+            enterExcluded(exclusion);
+            return;
+        }
+        activeExclusionReason = null;
+
         const playerElement = getPlayer();
 
         if (!playerElement) {
@@ -272,9 +409,23 @@
 
         attachPlayer(playerElement);
 
-        const choice = core.chooseQuality(readAvailableLevels(playerElement), settings.maxQuality);
+        const choice = core.chooseQuality(
+            readAvailableLevels(playerElement),
+            settings.maxQuality,
+            settings.strictCap
+        );
         if (!choice.level) {
-            publishStatus('waiting', 'metadata-missing', force);
+            if (choice.aboveLimit && settings.strictCap) {
+                const hadApplied = extensionApplied || targetQuality !== null || appliedForTarget;
+                targetQuality = null;
+                appliedForTarget = false;
+                extensionApplied = false;
+                resetApplyBackoff();
+                if (hadApplied) releaseQuality(playerElement);
+                publishStatus('waiting', 'strict-cap-unmet', force);
+            } else {
+                publishStatus('waiting', 'metadata-missing', force);
+            }
             return;
         }
 
@@ -283,16 +434,16 @@
             return;
         }
 
-        publishStatus(choice.exact ? 'active' : 'fallback',
-            choice.exact ? null : 'preference-unavailable',
-            force);
+        publishStatus(choice.exact ? 'active' : 'fallback', reasonForChoice(choice), force);
     }
 
     function publishDisabled() {
         stopScanning();
         targetQuality = null;
-        applyAttempts = 0;
         appliedForTarget = false;
+        extensionApplied = false;
+        activeExclusionReason = null;
+        resetApplyBackoff();
         disconnectPlayerObserver();
         player = null;
         publishStatus('disabled', null, true);
@@ -301,8 +452,9 @@
     function publishInactive(reason) {
         stopScanning();
         targetQuality = null;
-        applyAttempts = 0;
         appliedForTarget = false;
+        activeExclusionReason = null;
+        resetApplyBackoff();
         disconnectPlayerObserver();
         player = null;
         publishStatus('inactive', reason || 'no-video', true);
@@ -321,10 +473,18 @@
             return;
         }
 
+        const exclusion = currentExclusionReason();
+        if (exclusion) {
+            enterExcluded(exclusion);
+            return;
+        }
+        activeExclusionReason = null;
+
         const playerElement = getPlayer();
         if (!playerElement) {
             targetQuality = null;
             appliedForTarget = false;
+            resetApplyBackoff();
             publishStatus('waiting', 'player-missing', true);
             if (Date.now() < scanDeadline) scheduleScan(SCAN_INTERVAL_MS);
             return;
@@ -333,11 +493,22 @@
         attachPlayer(playerElement);
 
         const available = readAvailableLevels(playerElement);
-        const choice = core.chooseQuality(available, settings.maxQuality);
+        const choice = core.chooseQuality(available, settings.maxQuality, settings.strictCap);
 
         if (!choice.level) {
+            const hadTarget = targetQuality !== null || appliedForTarget;
+            const hadApplied = extensionApplied || hadTarget;
             targetQuality = null;
             appliedForTarget = false;
+            resetApplyBackoff();
+
+            if (choice.aboveLimit && settings.strictCap) {
+                extensionApplied = false;
+                if (hadApplied) releaseQuality(playerElement);
+                publishStatus('waiting', 'strict-cap-unmet', true);
+                return;
+            }
+
             publishStatus('waiting', 'metadata-missing', true);
             if (Date.now() < scanDeadline) scheduleScan(SCAN_INTERVAL_MS);
             return;
@@ -345,62 +516,68 @@
 
         if (choice.level.id !== targetQuality) {
             targetQuality = choice.level.id;
-            applyAttempts = 0;
+            resetApplyBackoff();
             appliedForTarget = false;
             scanDeadline = Math.max(scanDeadline, Date.now() + REASSERT_WINDOW_MS);
         }
 
         if (isAdShowing(playerElement)) {
             wasAdShowing = true;
+            resetApplyBackoff();
             publishStatus('waiting', 'ad', true);
             /* The class observer resumes work as soon as the ad ends. */
             return;
         }
 
+        const now = Date.now();
         const currentQuality = readCurrentQuality(playerElement);
         const mismatch = hasQualityMismatch(currentQuality, targetQuality);
+
+        /*
+         * Track how long the player has disagreed with the target. The clock is
+         * what decides when the popup shows an error, so a slow-but-successful
+         * switch is never reported as a failure.
+         */
+        if (mismatch) {
+            if (mismatchSince === 0) mismatchSince = now;
+        } else {
+            resetApplyBackoff();
+        }
+
         let didApply = false;
 
         /*
-         * Once the target is observed, clear the burst counter. This lets a
-         * long video recover from a later manual change while still preventing
-         * an immediate apply/revert loop from running forever.
+         * Retries are paced by the backoff clock rather than a fixed attempt
+         * budget: a player that keeps refusing costs at most one call every
+         * APPLY_BACKOFF.maxMs and is still retried after a transient stall.
          */
-        if (!mismatch) {
-            applyAttempts = 0;
-        }
-
-        if ((mismatch || !appliedForTarget) && applyAttempts < MAX_APPLY_ATTEMPTS) {
+        if ((mismatch || !appliedForTarget) && now >= nextApplyAt) {
             applyAttempts += 1;
             if (applyQuality(playerElement, targetQuality)) {
                 appliedForTarget = true;
+                extensionApplied = true;
                 didApply = true;
             }
-            scanDeadline = Math.max(scanDeadline, Date.now() + REASSERT_WINDOW_MS);
+            nextApplyAt = now + core.applyBackoffDelay(applyAttempts);
+            scanDeadline = Math.max(scanDeadline, now + REASSERT_WINDOW_MS);
         }
 
-        if (!appliedForTarget && !didApply && applyAttempts >= MAX_APPLY_ATTEMPTS) {
-            publishStatus('error', 'apply-failed', true);
-            return;
-        }
+        const failing = mismatch && mismatchSince !== 0 &&
+            (now - mismatchSince) >= core.APPLY_FAILURE_REPORT_MS;
 
-        if (mismatch && applyAttempts >= MAX_APPLY_ATTEMPTS) {
-            publishStatus('error', 'apply-failed', true);
-            return;
-        }
-
-        publishStatus(choice.exact ? 'active' : 'fallback',
-            choice.exact ? null : 'preference-unavailable',
-            false);
+        publishStatus(
+            failing ? 'error' : (choice.exact ? 'active' : 'fallback'),
+            failing ? 'apply-failed' : reasonForChoice(choice),
+            failing
+        );
 
         /*
-         * Verify shortly after a call, and keep trying for a little while if
-         * the player accepted the call but still reports another quality. Once
-         * the target is observed we rely on quality-change events instead of
-         * polling forever.
+         * Verify shortly after a call, then keep a slow retry alive for as long
+         * as the player disagrees. Once the target is observed the watchdog
+         * takes over instead of polling forever.
          */
-        if (Date.now() < scanDeadline && (didApply || (mismatch && applyAttempts < MAX_APPLY_ATTEMPTS))) {
-            scheduleScan(didApply ? VERIFY_DELAY_MS : SCAN_INTERVAL_MS);
+        if (didApply || failing || ((mismatch || !appliedForTarget) && now < nextApplyAt)) {
+            scheduleScan(didApply ? VERIFY_DELAY_MS : Math.max(SCAN_INTERVAL_MS, nextApplyAt - now));
         }
     }
 
@@ -414,6 +591,20 @@
     function watchQuality() {
         if (!hasConfig || !settings.enabled || !isVideoPage()) return;
 
+        /*
+         * Hidden tabs cannot show a drifted quality, and the browser throttles
+         * their timers anyway. Skipping the tick removes the per-tab cost of
+         * every background YouTube tab; visibilitychange catches up on return.
+         */
+        if (document.hidden) return;
+
+        const exclusion = currentExclusionReason();
+        if (exclusion) {
+            if (activeExclusionReason !== exclusion) enterExcluded(exclusion);
+            return;
+        }
+        activeExclusionReason = null;
+
         const playerElement = getPlayer();
         if (!playerElement) return;
 
@@ -424,9 +615,26 @@
 
         const choice = core.chooseQuality(
             readAvailableLevels(playerElement),
-            settings.maxQuality
+            settings.maxQuality,
+            settings.strictCap
         );
-        if (!choice.level) return;
+        if (!choice.level) {
+            if (choice.aboveLimit && settings.strictCap) {
+                const hadApplied = extensionApplied || targetQuality !== null || appliedForTarget;
+                targetQuality = null;
+                appliedForTarget = false;
+                extensionApplied = false;
+                resetApplyBackoff();
+                if (hadApplied) releaseQuality(playerElement);
+                publishStatus('waiting', 'strict-cap-unmet', false);
+            } else if (targetQuality !== null || appliedForTarget) {
+                targetQuality = null;
+                appliedForTarget = false;
+                resetApplyBackoff();
+                publishStatus('waiting', 'metadata-missing', false);
+            }
+            return;
+        }
 
         const currentQuality = readCurrentQuality(playerElement);
         const targetChanged = choice.level.id !== targetQuality;
@@ -438,17 +646,16 @@
              * report the requested quality and the last scan timed out.
              * publishStatus de-duplicates identical signatures.
              */
-            applyAttempts = 0;
+            resetApplyBackoff();
             appliedForTarget = true;
             publishStatus(choice.exact ? 'active' : 'fallback',
-                choice.exact ? null : 'preference-unavailable',
+                reasonForChoice(choice),
                 false);
             return;
         }
 
-        if (!targetChanged && (!mismatch || applyAttempts >= MAX_APPLY_ATTEMPTS)) {
-            return;
-        }
+        /* The backoff clock, not a hard limit, decides when we may call again. */
+        if (!targetChanged && Date.now() < nextApplyAt) return;
 
         /* A pending scan already has fresh metadata and will handle this. */
         if (scanTimer === null) scan();
@@ -468,7 +675,8 @@
         currentVideoId = videoId;
         targetQuality = null;
         appliedForTarget = false;
-        applyAttempts = 0;
+        activeExclusionReason = null;
+        resetApplyBackoff();
         stopScanning();
         disconnectPlayerObserver();
         player = null;
@@ -480,6 +688,12 @@
 
         if (!isVideoPage()) {
             publishInactive('not-video');
+            return;
+        }
+
+        const exclusion = currentExclusionReason();
+        if (exclusion) {
+            enterExcluded(exclusion);
             return;
         }
 
@@ -498,6 +712,7 @@
 
         player = null;
         appliedForTarget = false;
+        resetApplyBackoff();
         if (settings.enabled && isVideoPage()) {
             scanDeadline = Math.max(scanDeadline, Date.now() + REASSERT_WINDOW_MS);
             scheduleScan(100);
@@ -523,6 +738,7 @@
 
         const currentQuality = readCurrentQuality(playerElement);
         if (hasQualityMismatch(currentQuality, targetQuality)) {
+            resetApplyBackoff();
             scanDeadline = Math.max(scanDeadline, Date.now() + REASSERT_WINDOW_MS);
             if (scanTimer === null) scheduleScan(200);
             return;
@@ -531,10 +747,47 @@
         publishPlayerState(false);
     }
 
+    /*
+     * A new media resource means a new video (playlist advance, embed reload,
+     * quality switch that replaces the stream). It replaces the old one-second
+     * URL poll as the primary "something changed" signal.
+     */
+    function onMediaLoaded() {
+        if (!hasConfig) return;
+        beginForCurrentPage(false);
+        onPlaybackProgress();
+    }
+
+    /*
+     * Playback events are proof that the player is healthy again, so they clear
+     * the backoff instead of letting a transient stall keep the retry slow.
+     */
+    function onPlaybackProgress() {
+        if (!hasConfig) return;
+
+        if (!settings.enabled || !isVideoPage() || document.hidden) return;
+        if (currentExclusionReason()) return;
+
+        resetApplyBackoff();
+
+        scanDeadline = Math.max(scanDeadline, Date.now() + REASSERT_WINDOW_MS);
+        if (scanTimer === null) scheduleScan(200);
+    }
+
+    function onVisibilityChange() {
+        if (document.hidden || !hasConfig) return;
+        if (!settings.enabled || !isVideoPage()) return;
+
+        scanDeadline = Math.max(scanDeadline, Date.now() + REASSERT_WINDOW_MS);
+        if (scanTimer === null) scheduleScan(50);
+    }
+
     function applyConfig(rawSettings) {
         const nextSettings = core.sanitizeSettings(rawSettings);
         const wasEnabled = settings.enabled;
         const previousPreference = settings.maxQuality;
+        const previousStrictCap = settings.strictCap;
+        const previousExclusion = activeExclusionReason;
         const firstConfig = !hasConfig;
 
         hasConfig = true;
@@ -546,20 +799,34 @@
         }
 
         if (!settings.enabled) {
+            activeExclusionReason = null;
+            if (wasEnabled) {
+                releaseQuality(getPlayer());
+            }
+            extensionApplied = false;
             publishDisabled();
             return;
         }
 
         if (!isVideoPage()) {
+            activeExclusionReason = null;
             publishInactive('not-video');
             return;
         }
 
-        if (firstConfig || !wasEnabled || previousPreference !== settings.maxQuality) {
+        const exclusion = currentExclusionReason();
+        if (exclusion) {
+            enterExcluded(exclusion);
+            return;
+        }
+        activeExclusionReason = null;
+
+        if (firstConfig || !wasEnabled || previousPreference !== settings.maxQuality ||
+            previousStrictCap !== settings.strictCap || Boolean(previousExclusion)) {
             currentVideoId = getVideoId();
             targetQuality = null;
             appliedForTarget = false;
-            applyAttempts = 0;
+            resetApplyBackoff();
             scanDeadline = Date.now() + SCAN_WINDOW_MS;
             publishStatus('waiting', 'player-missing', true);
             scheduleScan(firstConfig ? 0 : 100);
@@ -586,9 +853,9 @@
                 return;
             }
             if (!settings.enabled) {
-                publishStatus('disabled', null, true);
+                publishDisabled();
             } else if (!isVideoPage()) {
-                publishStatus('inactive', 'not-video', true);
+                publishInactive('not-video');
             } else {
                 publishPlayerState(true);
             }
@@ -597,6 +864,10 @@
 
     function startUrlWatcher() {
         if (urlCheckTimer !== null) return;
+        /*
+         * Cheap safety net only. Navigation is normally detected from YouTube's
+         * own events and from loadedmetadata, so this can stay slow.
+         */
         urlCheckTimer = setInterval(function () {
             if (!hasConfig) return;
             if (getVideoId() !== currentVideoId || (!isVideoPage() && currentVideoId !== null)) {
@@ -616,6 +887,10 @@
     document.addEventListener('yt-page-data-updated', onNavigation);
     document.addEventListener('yt-player-attached', onPlayerAttached);
     document.addEventListener('yt-player-quality-changed', onQualityChanged);
+    document.addEventListener('loadedmetadata', onMediaLoaded, true);
+    document.addEventListener('playing', onPlaybackProgress, true);
+    document.addEventListener('seeked', onPlaybackProgress, true);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('popstate', onNavigation);
     window.addEventListener('hashchange', onNavigation);
 

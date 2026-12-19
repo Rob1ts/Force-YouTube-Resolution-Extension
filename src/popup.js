@@ -1,49 +1,98 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+// @ts-check
 /*
  * Force YouTube Resolution - popup controller.
  *
  * All user-visible text is written with textContent. Values coming from the
  * content script are treated as untrusted and re-sanitized before display.
+ * Static labels come from _locales/en/messages.json and every lookup carries an
+ * English fallback, so a missing translation can never blank the popup.
  */
 (function () {
     'use strict';
 
     const core = globalThis.YTMaxQualityCore;
+    const storage = globalThis.YTMaxQualityStorage;
     const api = globalThis.browser && globalThis.browser.runtime
         ? globalThis.browser
         : globalThis.chrome;
 
-    if (!core || !api) return;
+    if (!core || !storage || !api) return;
 
     const MESSAGE = core.MESSAGE;
-    const POLL_INTERVAL_MS = 1000;
-    const REQUEST_TIMEOUT_MS = 900;
+    const CONNECT_TIMEOUT_MS = 1500;
     const STATUS_CLASSES = ['is-active', 'is-fallback', 'is-waiting', 'is-paused', 'is-error'];
 
     const elements = {
         version: document.getElementById('version'),
         toggle: document.getElementById('toggle'),
         toggleLabel: document.getElementById('toggleLabel'),
-        quality: document.getElementById('quality'),
+        quality: /** @type {HTMLSelectElement} */ (document.getElementById('quality')),
         qualityHint: document.getElementById('qualityHint'),
+        strictHint: document.getElementById('strictHint'),
+        toggleVideoOverride: /** @type {HTMLButtonElement} */ (document.getElementById('toggleVideoOverride')),
+        toggleChannelOverride: /** @type {HTMLButtonElement} */ (document.getElementById('toggleChannelOverride')),
         statusCard: document.getElementById('statusCard'),
         statusTitle: document.getElementById('statusTitle'),
         statusDetail: document.getElementById('statusDetail'),
         statusChip: document.getElementById('statusChip'),
         statusMeta: document.getElementById('statusMeta'),
         footer: document.querySelector('.footer'),
-        footerText: document.getElementById('footerText')
+        footerText: document.getElementById('footerText'),
+        openOptions: document.getElementById('openOptions'),
+        copyDiagnostics: document.getElementById('copyDiagnostics')
     };
 
     let settings = core.sanitizeSettings(core.DEFAULT_SETTINGS);
-    let refreshTimer = null;
-    let refreshInFlight = false;
+    let currentTab = null;
+    let currentPort = null;
+    let connectSequence = 0;
+    let latestStatus = null;
+    let manifestVersion = '';
     let footerResetTimer = null;
+    let renderedState = null;
+    let renderedMeta = null;
+
+    function t(key, fallback, values) {
+        let text = fallback;
+
+        try {
+            const message = api.i18n && typeof api.i18n.getMessage === 'function'
+                ? api.i18n.getMessage(key)
+                : '';
+            if (message) text = message;
+        } catch (_) {
+            /* Keep the English fallback. */
+        }
+
+        if (!values) return text;
+
+        return text.replace(/\{(\w+)\}/g, function (match, name) {
+            return Object.prototype.hasOwnProperty.call(values, name)
+                ? String(values[name])
+                : match;
+        });
+    }
+
+    function localizeDocument() {
+        document.querySelectorAll('[data-i18n]').forEach(function (element) {
+            const key = element.getAttribute('data-i18n');
+            if (key) element.textContent = t(key, element.textContent);
+        });
+
+        document.querySelectorAll('[data-i18n-aria-label]').forEach(function (element) {
+            const key = element.getAttribute('data-i18n-aria-label');
+            if (key) element.setAttribute('aria-label', t(key, element.getAttribute('aria-label') || ''));
+        });
+
+        document.title = t('extName', document.title);
+    }
 
     function setText(element, text) {
         /*
          * Only write when the text actually changes: the status card is an
-         * aria-live region polled every second, and rewriting identical text
-         * makes screen readers re-announce the same status.
+         * aria-live region, and rewriting identical text makes screen readers
+         * re-announce the same status.
          */
         if (element && element.textContent !== text) element.textContent = text;
     }
@@ -54,12 +103,16 @@
     }
 
     function setStatusClass(state) {
+        if (renderedState === state) return;
+        renderedState = state;
+
         const classByState = {
             active: 'is-active',
             fallback: 'is-fallback',
             waiting: 'is-waiting',
             inactive: 'is-paused',
             disabled: 'is-paused',
+            excluded: 'is-paused',
             error: 'is-error'
         };
 
@@ -79,12 +132,20 @@
 
         if (isError) {
             footerResetTimer = setTimeout(function () {
-                setFooter('Settings are saved automatically', false);
+                setFooter(t('footerSaved', 'Settings are saved automatically'), false);
             }, 4000);
         }
     }
 
     function setMeta(lines) {
+        /*
+         * The meta block lives inside the aria-live status card, so rebuilding
+         * identical rows would re-announce the whole card on every update.
+         */
+        const signature = JSON.stringify(lines);
+        if (signature === renderedMeta) return;
+        renderedMeta = signature;
+
         elements.statusMeta.replaceChildren();
         elements.statusMeta.hidden = lines.length === 0;
 
@@ -115,37 +176,84 @@
         });
     }
 
+    function preferenceLabel(value) {
+        const fallback = core.getPreferenceLabel(value);
+        return t('pref_' + String(value).replace(/[^A-Za-z0-9]/g, ''), fallback);
+    }
+
     function populateQualityOptions() {
         core.PREFERENCES.forEach(function (preference) {
             const option = document.createElement('option');
             option.value = preference.value;
-            option.textContent = preference.label;
+            option.textContent = preferenceLabel(preference.value);
             elements.quality.appendChild(option);
         });
+    }
+
+    function renderOverrideControls() {
+        const videoId = latestStatus && latestStatus.videoId ? latestStatus.videoId : null;
+        const channelId = latestStatus && latestStatus.channelId ? latestStatus.channelId : null;
+        const videoExcluded = Boolean(videoId && settings.disabledVideos.includes(videoId));
+        const channelExcluded = Boolean(channelId && settings.disabledChannels.includes(channelId));
+
+        elements.toggleVideoOverride.disabled = !videoId;
+        elements.toggleVideoOverride.setAttribute('aria-pressed', videoExcluded ? 'true' : 'false');
+        setText(
+            elements.toggleVideoOverride,
+            videoExcluded
+                ? t('forceVideoAgain', 'Force this video')
+                : t('skipVideo', 'Skip this video')
+        );
+
+        elements.toggleChannelOverride.disabled = !channelId;
+        elements.toggleChannelOverride.setAttribute('aria-pressed', channelExcluded ? 'true' : 'false');
+        setText(
+            elements.toggleChannelOverride,
+            channelExcluded
+                ? t('forceChannelAgain', 'Force this channel')
+                : t('skipChannel', 'Skip this channel')
+        );
     }
 
     function renderSettings() {
         elements.toggle.setAttribute('aria-checked', settings.enabled ? 'true' : 'false');
         elements.quality.disabled = !settings.enabled;
         elements.quality.value = settings.maxQuality;
-        elements.toggleLabel.textContent = settings.enabled ? 'Force quality' : 'Force quality (off)';
+        elements.toggleLabel.textContent = settings.enabled
+            ? t('forceQualityOn', 'Force quality')
+            : t('forceQualityOff', 'Force quality (off)');
+        elements.strictHint.hidden = !(settings.strictCap && settings.enabled);
 
         if (!settings.enabled) {
-            elements.qualityHint.textContent = 'Turn on Force quality to apply a resolution cap.';
+            elements.qualityHint.textContent = t(
+                'qualityHintOff',
+                'Turn on Force quality to apply a resolution cap.'
+            );
+            renderOverrideControls();
             return;
         }
 
         if (settings.maxQuality === 'highest') {
-            elements.qualityHint.textContent = 'Uses the highest resolution the video offers.';
-        } else {
-            elements.qualityHint.textContent = 'Never goes above ' +
-                core.getPreferenceLabel(settings.maxQuality) +
-                '. Falls back to the next best available quality.';
+            elements.qualityHint.textContent = t(
+                'qualityHintHighest',
+                'Uses the highest resolution the video offers.'
+            );
+            renderOverrideControls();
+            return;
         }
+
+        elements.qualityHint.textContent = t(
+            'qualityHintCap',
+            'Never goes above {quality}. Falls back to the next best available quality.',
+            { quality: preferenceLabel(settings.maxQuality) }
+        );
+        renderOverrideControls();
     }
 
     function qualityLabel(id) {
-        return core.formatQuality(id) || 'unknown quality';
+        const fallback = core.formatQuality(id);
+        if (!fallback) return t('qualityUnknown', 'unknown quality');
+        return t('quality_' + id, fallback);
     }
 
     function qualityShort(id) {
@@ -159,107 +267,160 @@
             : (status.currentQuality ? qualityLabel(status.currentQuality) : null);
 
         if (target && current && current !== 'auto' && status.currentQuality !== status.targetQuality) {
-            return 'Switching from ' + current + ' to ' + target + '.';
+            return t('activeSwitching', 'Switching from {current} to {target}.', {
+                current: current,
+                target: target
+            });
         }
         if (target && current === 'auto') {
-            return 'YouTube is set to auto; enforcing ' + target + '.';
+            return t('activeAuto', 'YouTube is set to auto; enforcing {target}.', { target: target });
         }
         if (target) {
-            return 'Playing at ' + target + '.';
+            return t('activePlaying', 'Playing at {target}.', { target: target });
         }
-        return 'Forcing your selected maximum resolution.';
+        return t('activeGeneric', 'Forcing your selected maximum resolution.');
     }
 
     function describeFallback(status) {
         const target = status.targetQuality ? qualityLabel(status.targetQuality) : null;
         const selectedHeight = core.getPreferenceHeight(status.preference);
-        const selectedLabel = core.getPreferenceLabel(status.preference);
+        const selectedLabel = preferenceLabel(status.preference);
 
         if (!target) {
-            return 'Your selected resolution is not available for this video.';
+            return t('fallbackUnavailable', 'Your selected resolution is not available for this video.');
+        }
+        if (status.reason === 'above-limit-fallback') {
+            return t('fallbackUsingLowest',
+                '{selected} is not offered; using the lowest available quality, {target}.', {
+                    selected: selectedLabel,
+                    target: target
+                });
         }
         if (selectedHeight !== null && status.targetHeight !== null && selectedHeight > status.targetHeight) {
-            return selectedLabel + ' is not available for this video; using ' + target + '.';
+            return t('fallbackUsingLower', '{selected} is not available for this video; using {target}.', {
+                selected: selectedLabel,
+                target: target
+            });
         }
-        if (selectedHeight !== null && status.targetHeight !== null && selectedHeight < status.targetHeight) {
-            return selectedLabel + ' is not offered; using the lowest available quality, ' + target + '.';
-        }
-        return 'Using ' + target + ', the closest available quality.';
+        return t('fallbackClosest', 'Using {target}, the closest available quality.', { target: target });
     }
 
     function renderStatus(rawStatus) {
         const status = core.sanitizeStatus(rawStatus, Date.now());
+        latestStatus = status;
 
         if (!settings.enabled || status.state === 'disabled') {
             setStatusClass('disabled');
-            setText(elements.statusTitle, 'Extension paused');
-            setText(elements.statusDetail, 'Turn on Force quality to apply your selected resolution.');
-            setChip('OFF');
+            setText(elements.statusTitle, t('statePausedTitle', 'Extension paused'));
+            setText(elements.statusDetail, t(
+                'statePausedDetail',
+                'Turn on Force quality to apply your selected resolution.'
+            ));
+            setChip(t('chipOff', 'OFF'));
             setMeta([]);
+            renderOverrideControls();
             return;
         }
 
         setStatusClass(status.state);
 
         if (status.state === 'active') {
-            setText(elements.statusTitle, 'Active');
+            setText(elements.statusTitle, t('stateActiveTitle', 'Active'));
             setText(elements.statusDetail, describeActive(status));
             setChip(status.currentQuality && status.currentQuality !== 'auto'
                 ? qualityShort(status.currentQuality)
                 : qualityShort(status.targetQuality));
         } else if (status.state === 'fallback') {
-            setText(elements.statusTitle, 'Active · fallback');
+            setText(elements.statusTitle, t('stateFallbackTitle', 'Active · fallback'));
             setText(elements.statusDetail, describeFallback(status));
             setChip(qualityShort(status.targetQuality));
+        } else if (status.state === 'excluded') {
+            const channelExcluded = status.reason === 'channel-excluded';
+            setText(elements.statusTitle, channelExcluded
+                ? t('excludedChannelTitle', 'Channel skipped')
+                : t('excludedVideoTitle', 'Video skipped'));
+            setText(elements.statusDetail, channelExcluded
+                ? t('excludedChannelDetail',
+                    'YouTube controls quality on this channel. Use the button below to force it again.')
+                : t('excludedVideoDetail',
+                    'YouTube controls quality on this video. Use the button below to force it again.'));
+            setChip('');
         } else if (status.state === 'waiting') {
-            let title = 'Connecting to YouTube…';
-            let detail = 'The extension is looking for the video player.';
+            let title = t('waitingConnectingTitle', 'Connecting to YouTube…');
+            let detail = t(
+                'waitingConnectingDetail',
+                'The extension is looking for the video player.'
+            );
 
             if (status.reason === 'ad') {
-                title = 'Ad playing';
-                detail = 'Your resolution will be restored when the ad ends.';
+                title = t('waitingAdTitle', 'Ad playing');
+                detail = t(
+                    'waitingAdDetail',
+                    'Your resolution will be restored when the ad ends.'
+                );
             } else if (status.reason === 'player-missing') {
-                title = 'Waiting for player';
-                detail = 'Start or resume the video; the extension will take over.';
+                title = t('waitingPlayerTitle', 'Waiting for player');
+                detail = t(
+                    'waitingPlayerDetail',
+                    'Start or resume the video; the extension will take over.'
+                );
             } else if (status.reason === 'metadata-missing') {
-                title = 'Reading video quality…';
-                detail = 'The player is still loading its quality options.';
+                title = t('waitingMetadataTitle', 'Reading video quality…');
+                detail = t(
+                    'waitingMetadataDetail',
+                    'The player is still loading its quality options.'
+                );
+            } else if (status.reason === 'strict-cap-unmet') {
+                title = t('waitingStrictTitle', 'Strict cap not met');
+                detail = t(
+                    'waitingStrictDetail',
+                    'This video offers nothing at or below {quality}. Nothing above the cap is used.',
+                    { quality: preferenceLabel(status.preference) }
+                );
             }
 
             setText(elements.statusTitle, title);
             setText(elements.statusDetail, detail);
             setChip(qualityShort(status.targetQuality));
         } else if (status.state === 'inactive') {
-            setText(elements.statusTitle, 'No video detected');
-            setText(elements.statusDetail, 'Open a YouTube video to activate the extension.');
+            setText(elements.statusTitle, t('inactiveTitle', 'No video detected'));
+            setText(elements.statusDetail, t(
+                'inactiveDetail',
+                'Open a YouTube video to activate the extension.'
+            ));
             setChip('');
         } else {
-            setText(elements.statusTitle, "Couldn't change quality");
+            setText(elements.statusTitle, t('errorTitle', "Couldn't change quality"));
             setText(elements.statusDetail, status.targetQuality
-                ? 'YouTube refused ' + qualityLabel(status.targetQuality) +
-                  '. Try a lower resolution or reload the video.'
-                : 'Try a lower resolution or reload the video.');
+                ? t('errorWithTarget',
+                    'YouTube refused {target}. Try a lower resolution or reload the video.', {
+                        target: qualityLabel(status.targetQuality)
+                    })
+                : t('errorGeneric', 'Try a lower resolution or reload the video.'));
             setChip(qualityShort(status.targetQuality));
         }
 
         const metaLines = [];
         if (status.currentQuality) {
             metaLines.push({
-                label: 'Playing',
-                value: status.currentQuality === 'auto' ? 'auto (not reported)' : qualityLabel(status.currentQuality)
+                label: t('metaPlaying', 'Playing'),
+                value: status.currentQuality === 'auto'
+                    ? t('metaAuto', 'auto (not reported)')
+                    : qualityLabel(status.currentQuality)
             });
         }
         if (status.availableHeights.length > 0) {
             metaLines.push({
-                label: 'Available',
+                label: t('metaAvailable', 'Available'),
                 values: status.availableHeights.map(function (height) {
                     const level = core.getQualityByHeight(height);
-                    return level ? level.label : null;
+                    return level ? qualityLabel(level.id) : null;
                 }).filter(Boolean)
             });
         }
 
         setMeta(metaLines);
+        renderOverrideControls();
     }
 
     function isYouTubeUrl(url) {
@@ -272,166 +433,346 @@
     }
 
     function renderDisconnected(tab) {
+        latestStatus = null;
+
         if (tab && isYouTubeUrl(tab.url)) {
             setStatusClass('error');
-            setText(elements.statusTitle, 'Reload this page');
-            setText(elements.statusDetail, 'The extension was installed or updated. Reload YouTube to activate it.');
+            setText(elements.statusTitle, t('disconnectedTitle', 'Reload this page'));
+            setText(elements.statusDetail, t(
+                'disconnectedDetail',
+                'The extension was installed or updated. Reload YouTube to activate it.'
+            ));
             setChip('');
         } else {
             setStatusClass('inactive');
-            setText(elements.statusTitle, 'Open a YouTube video');
-            setText(elements.statusDetail, 'This extension only runs on youtube.com.');
+            setText(elements.statusTitle, t('notYouTubeTitle', 'Open a YouTube video'));
+            setText(elements.statusDetail, t(
+                'notYouTubeDetail',
+                'This extension only runs on youtube.com.'
+            ));
             setChip('');
         }
         setMeta([]);
+        renderOverrideControls();
     }
 
-    function withTimeout(promise, timeoutMs) {
-        return new Promise(function (resolve, reject) {
-            let settled = false;
-            const timer = setTimeout(function () {
-                if (settled) return;
-                settled = true;
-                reject(new Error('timeout'));
-            }, timeoutMs);
-
-            Promise.resolve(promise).then(function (value) {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timer);
-                resolve(value);
-            }, function (error) {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timer);
-                reject(error);
-            });
-        });
+    function buildDiagnostics() {
+        return {
+            extension: 'force-youtube-resolution',
+            version: manifestVersion,
+            generatedAt: new Date().toISOString(),
+            tab: currentTab ? (isYouTubeUrl(currentTab.url) ? 'youtube' : 'other') : 'none',
+            settings: core.sanitizeSettings(settings),
+            status: latestStatus
+                ? core.sanitizeStatus(latestStatus, latestStatus.updatedAt)
+                : null
+        };
     }
 
+    function copyWithSelection(text) {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+
+        let copied = false;
+        try {
+            copied = typeof document.execCommand === 'function' && document.execCommand('copy');
+        } finally {
+            area.remove();
+        }
+        if (!copied) throw new Error('copy command refused');
+    }
+
+    async function copyDiagnostics() {
+        const text = JSON.stringify(buildDiagnostics(), null, 2);
+
+        try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                try {
+                    await navigator.clipboard.writeText(text);
+                } catch (_) {
+                    copyWithSelection(text);
+                }
+            } else {
+                copyWithSelection(text);
+            }
+            setFooter(t('footerDiagnosticsCopied', 'Diagnostics copied to clipboard'), false);
+        } catch (_) {
+            setFooter(t('footerDiagnosticsError', "Couldn't copy diagnostics"), true);
+        }
+    }
+
+    /*
+     * A pinned popup page is the active tab of its window. Prefer that tab when
+     * it is YouTube; otherwise fall back to another open YouTube tab so opening
+     * the popup page directly (or before navigating to YouTube) still connects.
+     */
     async function getActiveTab() {
+        let active = null;
+
         try {
             const tabs = await api.tabs.query({ active: true, currentWindow: true });
-            return Array.isArray(tabs) && tabs.length > 0 ? tabs[0] : null;
+            active = Array.isArray(tabs) && tabs.length > 0 ? tabs[0] : null;
+            if (active && isYouTubeUrl(active.url)) return active;
         } catch (_) {
-            return null;
+            active = null;
         }
-    }
-
-    async function requestStatus(tabId) {
-        try {
-            const response = await withTimeout(
-                api.tabs.sendMessage(tabId, { type: MESSAGE.GET_STATUS }),
-                REQUEST_TIMEOUT_MS
-            );
-            return response && response.ok && response.status ? response.status : null;
-        } catch (_) {
-            return null;
-        }
-    }
-
-    async function refreshStatus() {
-        if (refreshInFlight) return;
-        refreshInFlight = true;
 
         try {
-            const tab = await getActiveTab();
+            const allTabs = await api.tabs.query({});
+            const youtubeTabs = (Array.isArray(allTabs) ? allTabs : []).filter(function (tab) {
+                return tab && typeof tab.id === 'number' && isYouTubeUrl(tab.url);
+            });
+            if (youtubeTabs.length > 0) {
+                return youtubeTabs.find(function (tab) { return tab.active; }) || youtubeTabs[0];
+            }
+        } catch (_) { /* fall back to the active tab */ }
+
+        return active;
+    }
+
+    function closePort() {
+        if (!currentPort) return;
+        const oldPort = currentPort;
+        currentPort = null;
+        try {
+            oldPort.disconnect();
+        } catch (_) { /* already disconnected */ }
+    }
+
+    function connectToActiveTab() {
+        const sequence = ++connectSequence;
+        closePort();
+        latestStatus = null;
+        currentTab = null;
+        renderOverrideControls();
+
+        getActiveTab().then(function (tab) {
+            if (sequence !== connectSequence) return;
+            currentTab = tab;
+
             if (!tab || typeof tab.id !== 'number') {
                 renderDisconnected(null);
                 return;
             }
 
-            const status = await requestStatus(tab.id);
-            if (status) {
-                renderStatus(status);
-            } else {
+            let nextPort;
+            try {
+                nextPort = api.tabs.connect(tab.id, { name: core.PORT_NAME });
+            } catch (_) {
                 renderDisconnected(tab);
+                return;
             }
-        } finally {
-            refreshInFlight = false;
+
+            if (sequence !== connectSequence) {
+                try {
+                    nextPort.disconnect();
+                } catch (_) { /* already disconnected */ }
+                return;
+            }
+
+            currentPort = nextPort;
+            let settled = false;
+            const timeout = setTimeout(function () {
+                if (currentPort !== nextPort) return;
+                settled = true;
+                currentPort = null;
+                try {
+                    nextPort.disconnect();
+                } catch (_) { /* already disconnected */ }
+                renderDisconnected(tab);
+            }, CONNECT_TIMEOUT_MS);
+
+            function settle() {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeout);
+            }
+
+            nextPort.onMessage.addListener(function (message) {
+                if (currentPort !== nextPort) return;
+                if (!message || typeof message !== 'object' || message.type !== MESSAGE.STATUS) return;
+                settle();
+                renderStatus(message.status);
+            });
+
+            nextPort.onDisconnect.addListener(function () {
+                settle();
+                if (currentPort !== nextPort) return;
+                currentPort = null;
+                renderDisconnected(tab);
+            });
+        });
+    }
+
+    function requestStatus() {
+        if (!currentPort) {
+            connectToActiveTab();
+            return;
         }
+        try {
+            currentPort.postMessage({ type: MESSAGE.GET_STATUS });
+        } catch (_) {
+            /* Port went away; reconnect instead of showing a frozen state. */
+            closePort();
+            connectToActiveTab();
+        }
+    }
+
+    function refreshConnection() {
+        if (document.hidden) return;
+        if (!currentPort) connectToActiveTab();
+        else requestStatus();
     }
 
     async function loadSettings() {
         try {
-            const stored = await api.storage.local.get(core.DEFAULT_SETTINGS);
-            settings = core.sanitizeSettings(stored);
+            const loaded = await storage.readSettings(api);
+            settings = loaded.settings;
         } catch (_) {
             settings = core.sanitizeSettings(core.DEFAULT_SETTINGS);
-            setFooter("Couldn't load saved settings", true);
+            setFooter(t('footerLoadError', "Couldn't load saved settings"), true);
         }
         renderSettings();
     }
 
     async function persistSettings() {
         try {
-            await api.storage.local.set({
-                enabled: settings.enabled,
-                maxQuality: settings.maxQuality
-            });
-            setFooter('Settings are saved automatically', false);
+            await storage.writeSettings(api, settings);
+            setFooter(t('footerSaved', 'Settings are saved automatically'), false);
+            requestStatus();
         } catch (_) {
-            setFooter("Couldn't save settings", true);
+            setFooter(t('footerSaveError', "Couldn't save settings"), true);
         }
     }
 
     function onToggleClick() {
         settings = core.sanitizeSettings({
             enabled: !settings.enabled,
-            maxQuality: settings.maxQuality
+            maxQuality: settings.maxQuality,
+            strictCap: settings.strictCap,
+            disabledChannels: settings.disabledChannels,
+            disabledVideos: settings.disabledVideos
         });
         renderSettings();
-        persistSettings().then(refreshStatus);
+        persistSettings();
     }
 
     function onQualityChange() {
         settings = core.sanitizeSettings({
             enabled: settings.enabled,
-            maxQuality: elements.quality.value
+            maxQuality: elements.quality.value,
+            strictCap: settings.strictCap,
+            disabledChannels: settings.disabledChannels,
+            disabledVideos: settings.disabledVideos
         });
         renderSettings();
-        persistSettings().then(refreshStatus);
+        persistSettings();
+    }
+
+    function onToggleVideoOverride() {
+        const videoId = latestStatus && latestStatus.videoId;
+        if (!videoId) return;
+
+        const list = settings.disabledVideos.slice();
+        const index = list.indexOf(videoId);
+        if (index >= 0) list.splice(index, 1);
+        else list.push(videoId);
+
+        settings = core.sanitizeSettings({
+            enabled: settings.enabled,
+            maxQuality: settings.maxQuality,
+            strictCap: settings.strictCap,
+            disabledChannels: settings.disabledChannels,
+            disabledVideos: list
+        });
+        renderSettings();
+        persistSettings();
+    }
+
+    function onToggleChannelOverride() {
+        const channelId = latestStatus && latestStatus.channelId;
+        if (!channelId) return;
+
+        const list = settings.disabledChannels.slice();
+        const index = list.indexOf(channelId);
+        if (index >= 0) list.splice(index, 1);
+        else list.push(channelId);
+
+        settings = core.sanitizeSettings({
+            enabled: settings.enabled,
+            maxQuality: settings.maxQuality,
+            strictCap: settings.strictCap,
+            disabledChannels: list,
+            disabledVideos: settings.disabledVideos
+        });
+        renderSettings();
+        persistSettings();
     }
 
     function onStorageChanged(changes, areaName) {
-        if (areaName !== 'local') return;
-        if (!changes || (!changes.enabled && !changes.maxQuality)) return;
+        if (!storage.shouldAcceptArea(areaName, api)) return;
+        const nextSettings = storage.settingsFromChanges(settings, changes);
+        if (core.settingsEqual(nextSettings, settings)) return;
 
-        settings = core.sanitizeSettings({
-            enabled: changes.enabled ? changes.enabled.newValue : settings.enabled,
-            maxQuality: changes.maxQuality ? changes.maxQuality.newValue : settings.maxQuality
-        });
+        settings = nextSettings;
         renderSettings();
-        refreshStatus();
+        requestStatus();
+    }
+
+    function onOpenOptions() {
+        try {
+            if (!api.runtime.openOptionsPage) throw new Error('unavailable');
+            const result = api.runtime.openOptionsPage();
+            if (result && typeof result.catch === 'function') {
+                result.catch(function () {
+                    setFooter(t('footerOptionsError', "Couldn't open options"), true);
+                });
+            }
+        } catch (_) {
+            setFooter(t('footerOptionsError', "Couldn't open options"), true);
+        }
     }
 
     function init() {
+        localizeDocument();
         populateQualityOptions();
 
         try {
-            setText(elements.version, 'v' + api.runtime.getManifest().version);
+            manifestVersion = api.runtime.getManifest().version;
+            setText(elements.version, 'v' + manifestVersion);
         } catch (_) {
             setText(elements.version, '');
         }
 
         elements.toggle.addEventListener('click', onToggleClick);
         elements.quality.addEventListener('change', onQualityChange);
+        elements.toggleVideoOverride.addEventListener('click', onToggleVideoOverride);
+        elements.toggleChannelOverride.addEventListener('click', onToggleChannelOverride);
+        elements.openOptions.addEventListener('click', onOpenOptions);
+        elements.copyDiagnostics.addEventListener('click', copyDiagnostics);
 
         if (api.storage.onChanged && typeof api.storage.onChanged.addListener === 'function') {
             api.storage.onChanged.addListener(onStorageChanged);
         }
 
-        document.addEventListener('visibilitychange', function () {
-            if (!document.hidden) refreshStatus();
-        });
+        window.addEventListener('focus', refreshConnection);
+        document.addEventListener('visibilitychange', refreshConnection);
 
         window.addEventListener('pagehide', function () {
-            if (refreshTimer !== null) clearInterval(refreshTimer);
+            connectSequence += 1;
+            closePort();
             if (footerResetTimer !== null) clearTimeout(footerResetTimer);
         });
 
-        loadSettings().then(refreshStatus);
-        refreshTimer = setInterval(refreshStatus, POLL_INTERVAL_MS);
+        loadSettings().then(function () {
+            connectToActiveTab();
+            document.documentElement.dataset.ready = 'true';
+        });
     }
 
     init();
