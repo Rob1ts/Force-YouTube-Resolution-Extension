@@ -144,24 +144,41 @@
     const CHANNEL_HANDLE_PATTERN = /^@[A-Za-z0-9._-]{3,30}$/;
     const MAX_OVERRIDE_ENTRIES = 200;
 
+    /**
+     * @param {unknown} value
+     * @returns {value is Record<string, unknown>}
+     */
     function isPlainObject(value) {
         return value !== null && typeof value === 'object' && !Array.isArray(value);
     }
 
+    /** @param {unknown} value */
     function isPreference(value) {
         return value === 'highest' ||
             (typeof value === 'string' && Object.prototype.hasOwnProperty.call(PREFERENCE_HEIGHTS, value));
     }
 
+    /**
+     * @param {unknown} value
+     * @returns {string}
+     */
     function normalizePreference(value) {
-        return isPreference(value) ? value : DEFAULT_SETTINGS.maxQuality;
+        return typeof value === 'string' && isPreference(value) ? value : DEFAULT_SETTINGS.maxQuality;
     }
 
+    /**
+     * @param {unknown} value
+     * @returns {number | null}
+     */
     function getPreferenceHeight(value) {
         const preference = normalizePreference(value);
         return preference === 'highest' ? null : PREFERENCE_HEIGHTS[preference];
     }
 
+    /**
+     * @param {unknown} value
+     * @returns {string}
+     */
     function getPreferenceLabel(value) {
         const preference = normalizePreference(value);
         for (let index = 0; index < PREFERENCES.length; index += 1) {
@@ -170,22 +187,32 @@
         return PREFERENCES[0].label;
     }
 
+    /**
+     * @param {unknown} id
+     * @returns {QualityLevel | null}
+     */
     function getQuality(id) {
         if (typeof id !== 'string') return null;
         return QUALITY_BY_ID.get(id) || null;
     }
 
+    /**
+     * @param {unknown} height
+     * @returns {QualityLevel | null}
+     */
     function getQualityByHeight(height) {
         if (typeof height !== 'number' || !Number.isInteger(height)) return null;
         return QUALITY_BY_HEIGHT.get(height) || null;
     }
 
+    /** @param {unknown} id */
     function formatQuality(id) {
         const level = getQuality(id);
         if (!level) return null;
         return level.detail ? level.label + ' (' + level.detail + ')' : level.label;
     }
 
+    /** @param {unknown} id */
     function formatQualityShort(id) {
         const level = getQuality(id);
         return level ? level.label : null;
@@ -196,6 +223,10 @@
      * heights. The status payload uses heights, while the player APIs use ids,
      * so being strict about the input shape here would silently discard valid
      * data as it crosses a boundary.
+     */
+    /**
+     * @param {unknown} value
+     * @returns {QualityLevel | null}
      */
     function toQualityLevel(value) {
         if (typeof value === 'string') return getQuality(value);
@@ -212,10 +243,16 @@
      * trust boundary for data coming from the page: unknown values are
      * discarded, never displayed or passed back into the player.
      */
+    /**
+     * @param {unknown} rawLevels
+     * @returns {QualityLevel[]}
+     */
     function normalizeAvailableLevels(rawLevels) {
         if (!Array.isArray(rawLevels)) return [];
 
+        /** @type {Set<string>} */
         const seen = new Set();
+        /** @type {QualityLevel[]} */
         const levels = [];
 
         for (let index = 0; index < rawLevels.length; index += 1) {
@@ -238,6 +275,12 @@
      * lower quality; if every offered quality is above the ceiling, strict
      * mode refuses to pick anything whereas normal mode uses the lowest one
      * (better than not applying anything at all).
+     */
+    /**
+     * @param {unknown} rawLevels
+     * @param {unknown} preferenceValue
+     * @param {unknown} strictCap
+     * @returns {QualityChoice}
      */
     function chooseQuality(rawLevels, preferenceValue, strictCap) {
         const preference = normalizePreference(preferenceValue);
@@ -266,6 +309,7 @@
         }
 
         const limitHeight = PREFERENCE_HEIGHTS[preference];
+        /** @type {QualityLevel | null} */
         let chosen = null;
 
         for (let index = 0; index < available.length; index += 1) {
@@ -301,6 +345,10 @@
      * failed for the current target. Unknown or non-positive input is treated
      * as "first attempt" so a bad counter can never stall enforcement.
      */
+    /**
+     * @param {unknown} attempts
+     * @returns {number}
+     */
     function applyBackoffDelay(attempts) {
         const count = typeof attempts === 'number' && Number.isFinite(attempts) && attempts > 0
             ? Math.floor(attempts)
@@ -309,14 +357,33 @@
         return Math.min(APPLY_BACKOFF.maxMs, APPLY_BACKOFF.baseMs * (2 ** exponent));
     }
 
+    /**
+     * @param {unknown} value
+     * @returns {string | null}
+     */
+    function sanitizeChannelHandle(value) {
+        return typeof value === 'string' && CHANNEL_HANDLE_PATTERN.test(value) ? value : null;
+    }
+
+    /**
+     * @param {unknown} value
+     * @returns {string | null}
+     */
     function sanitizeChannelId(value) {
         if (typeof value !== 'string') return null;
         return CHANNEL_ID_PATTERN.test(value) || CHANNEL_HANDLE_PATTERN.test(value) ? value : null;
     }
 
+    /**
+     * @param {unknown} rawSettings
+     * @returns {Settings}
+     */
     function sanitizeSettings(rawSettings) {
+        /** @type {Record<string, unknown>} */
         const source = isPlainObject(rawSettings) ? rawSettings : {};
+        /** @type {string[]} */
         const disabledVideos = [];
+        /** @type {string[]} */
         const disabledChannels = [];
 
         if (Array.isArray(source.disabledVideos)) {
@@ -342,11 +409,64 @@
         };
     }
 
+    /**
+     * @param {unknown} value
+     * @returns {string | null}
+     */
     function sanitizeVideoId(value) {
         return typeof value === 'string' && VIDEO_ID_PATTERN.test(value) ? value : null;
     }
 
-    function getExclusionReason(settings, videoId, channelId) {
+    /**
+     * @param {unknown} channelId
+     * @param {unknown} channelHandle
+     * @returns {string[]}
+     */
+    function getChannelCandidates(channelId, channelHandle) {
+        /** @type {string[]} */
+        const candidates = [];
+        const id = sanitizeChannelId(channelId);
+        if (id) candidates.push(id);
+        const handle = sanitizeChannelHandle(channelHandle);
+        if (handle && !candidates.includes(handle)) candidates.push(handle);
+        return candidates;
+    }
+
+    /*
+     * A channel can be identified by its canonical UC… id or by its @handle
+     * depending on which YouTube metadata is available on a page. Match an
+     * override against either form so a skipped channel does not silently
+     * resume when the page switches between them.
+     */
+    /**
+     * @param {unknown} settings
+     * @param {unknown} channelId
+     * @param {unknown} channelHandle
+     * @returns {string | null}
+     */
+    function findChannelOverride(settings, channelId, channelHandle) {
+        /** @type {Record<string, unknown>} */
+        const source = isPlainObject(settings) ? settings : {};
+        if (!Array.isArray(source.disabledChannels)) return null;
+        const candidates = getChannelCandidates(channelId, channelHandle);
+        if (candidates.length === 0) return null;
+
+        for (let index = 0; index < source.disabledChannels.length; index += 1) {
+            const stored = sanitizeChannelId(source.disabledChannels[index]);
+            if (stored && candidates.includes(stored)) return stored;
+        }
+        return null;
+    }
+
+    /**
+     * @param {unknown} settings
+     * @param {unknown} videoId
+     * @param {unknown} channelId
+     * @param {unknown} channelHandle
+     * @returns {string | null}
+     */
+    function getExclusionReason(settings, videoId, channelId, channelHandle) {
+        /** @type {Record<string, unknown>} */
         const source = isPlainObject(settings) ? settings : {};
         const video = sanitizeVideoId(videoId);
         const channel = sanitizeChannelId(channelId);
@@ -354,18 +474,27 @@
         if (video && Array.isArray(source.disabledVideos) && source.disabledVideos.includes(video)) {
             return 'video-excluded';
         }
-        if (channel && Array.isArray(source.disabledChannels) && source.disabledChannels.includes(channel)) {
+        if ((channel || sanitizeChannelHandle(channelHandle)) &&
+            findChannelOverride(source, channel, channelHandle)) {
             return 'channel-excluded';
         }
         return null;
     }
 
+    /**
+     * @param {unknown} left
+     * @param {unknown} right
+     */
     function settingsEqual(left, right) {
         const first = sanitizeSettings(left);
         const second = sanitizeSettings(right);
         return JSON.stringify(first) === JSON.stringify(second);
     }
 
+    /**
+     * @param {unknown} rawLevels
+     * @returns {number[]}
+     */
     function sanitizeAvailableHeights(rawLevels) {
         const levels = normalizeAvailableLevels(rawLevels);
         return levels.map(function (level) {
@@ -377,12 +506,24 @@
      * The popup never trusts the page. Every status is rebuilt field by field,
      * with values constrained to known enums / formats.
      */
+    /**
+     * @param {unknown} rawStatus
+     * @param {number} [now]
+     * @returns {SanitizedStatus}
+     */
     function sanitizeStatus(rawStatus, now) {
+        /** @type {Record<string, unknown>} */
         const source = isPlainObject(rawStatus) ? rawStatus : {};
-        const state = STATUS_STATES.indexOf(source.state) !== -1 ? source.state : 'waiting';
+        const state = typeof source.state === 'string' && STATUS_STATES.indexOf(source.state) !== -1
+            ? source.state
+            : 'waiting';
         const target = getQuality(source.targetQuality);
         const current = source.currentQuality === 'auto' ? 'auto' : getQuality(source.currentQuality);
-        const reason = STATUS_REASONS.indexOf(source.reason) !== -1 ? source.reason : null;
+        const reason = typeof source.reason === 'string' && STATUS_REASONS.indexOf(source.reason) !== -1
+            ? source.reason
+            : null;
+        const channelId = sanitizeChannelId(source.channelId);
+        const channelHandle = sanitizeChannelHandle(source.channelHandle) || sanitizeChannelHandle(channelId);
 
         return {
             state: state,
@@ -394,12 +535,14 @@
             currentHeight: current && current !== 'auto' ? current.height : null,
             availableHeights: sanitizeAvailableHeights(source.availableHeights),
             videoId: sanitizeVideoId(source.videoId),
-            channelId: sanitizeChannelId(source.channelId),
+            channelId: channelId,
+            channelHandle: channelHandle,
             reason: reason,
             updatedAt: typeof now === 'number' ? now : Date.now()
         };
     }
 
+    /** @param {unknown} value */
     function isBridgeMessage(value) {
         try {
             return isPlainObject(value) &&
@@ -411,7 +554,13 @@
         }
     }
 
+    /**
+     * @param {string} type
+     * @param {unknown} payload
+     * @returns {Record<string, unknown>}
+     */
     function createBridgeMessage(type, payload) {
+        /** @type {Record<string, unknown>} */
         const message = {
             channel: CHANNEL,
             v: PROTOCOL_VERSION,
@@ -454,8 +603,10 @@
         normalizeAvailableLevels: normalizeAvailableLevels,
         chooseQuality: chooseQuality,
         sanitizeChannelId: sanitizeChannelId,
+        sanitizeChannelHandle: sanitizeChannelHandle,
         sanitizeSettings: sanitizeSettings,
         sanitizeVideoId: sanitizeVideoId,
+        findChannelOverride: findChannelOverride,
         getExclusionReason: getExclusionReason,
         settingsEqual: settingsEqual,
         sanitizeStatus: sanitizeStatus,

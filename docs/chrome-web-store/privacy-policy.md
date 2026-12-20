@@ -31,6 +31,9 @@ storage API (`storage.sync` when available, mirrored to `storage.local`):
   from the popup.
 
 Skipped-video and skipped-channel lists are capped at 200 unique entries each.
+Local storage also keeps two internal bookkeeping flags (`syncPending` and
+`syncSeeded`) that record whether a failed sync write needs retrying and
+whether local settings were already migrated; they are never sent anywhere.
 You can remove individual entries on the extension's options page. Removing the
 extension clears its local storage; data in browser sync is managed by your
 browser account and can be removed through the browser's sync or extension

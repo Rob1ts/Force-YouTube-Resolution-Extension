@@ -7,8 +7,8 @@
         "allowJs": true,
         "checkJs": true,
         "noEmit": true,
-        "strict": false,
-        "noImplicitThis": true,
+        "strict": true,
+        "noImplicitReturns": true,
         "skipLibCheck": true,
         "types": []
     },

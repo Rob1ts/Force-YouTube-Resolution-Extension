@@ -304,7 +304,7 @@
     "description": "Explains what the per-video and per-channel override buttons do."
   },
   "strictHintOn": {
-    "message": "Strict cap is on: titles with nothing at or below your cap are left untouched.",
+    "message": "Strict cap is on: videos with nothing at or below your cap are left untouched.",
     "description": "Short note in the popup when strict maximum resolution is enabled."
   },
   "excludedVideoTitle": {
@@ -346,6 +346,10 @@
   "footerDiagnosticsError": {
     "message": "Couldn't copy diagnostics",
     "description": "Footer error when copying diagnostics fails."
+  },
+  "footerPartialSave": {
+    "message": "Settings saved, but one storage copy failed.",
+    "description": "Footer warning when settings were saved to only one storage area."
   },
   "footerOptionsError": {
     "message": "Couldn't open options",

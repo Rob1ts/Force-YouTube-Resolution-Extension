@@ -362,6 +362,53 @@ test('Chromium extension: settings, forcing, overrides, options, shortcut storag
             channelId: CHANNEL_A
         });
 
+        // A channel skipped when both identities were known is stored by its
+        // handle and still matches a later page that only exposes the handle.
+        await page.evaluate(() => window.__ytmqSetChannelHandle('@TestHandle'));
+        await waitForStatus(page, {
+            state: 'active',
+            videoId: 'SECONDVIDEO',
+            channelId: CHANNEL_A,
+            channelHandle: '@TestHandle'
+        });
+        await popupPage.bringToFront();
+        await waitForPopupState(popupPage, 'active');
+        await popupPage.locator('#toggleChannelOverride').click();
+        await waitForStatus(page, {
+            state: 'excluded',
+            reason: 'channel-excluded',
+            videoId: 'SECONDVIDEO',
+            channelId: CHANNEL_A
+        });
+        const handleStored = await readStoredSettings(popupPage);
+        assert.deepEqual(handleStored.sync.disabledChannels, ['@TestHandle']);
+        assert.deepEqual(handleStored.local.disabledChannels, ['@TestHandle']);
+
+        await page.bringToFront();
+        await page.evaluate(() => {
+            window.__ytmqSetChannelHandle('');
+            window.__ytmqSetChannel('@TestHandle');
+        });
+        await waitForStatus(page, {
+            state: 'excluded',
+            reason: 'channel-excluded',
+            videoId: 'SECONDVIDEO',
+            channelId: '@TestHandle'
+        });
+
+        await popupPage.bringToFront();
+        await popupPage.waitForFunction(() =>
+            document.getElementById('toggleChannelOverride').getAttribute('aria-pressed') === 'true');
+        await popupPage.locator('#toggleChannelOverride').click();
+        await page.bringToFront();
+        await page.evaluate((channelId) => window.__ytmqSetChannel(channelId), CHANNEL_A);
+        await waitForStatus(page, {
+            state: 'active',
+            targetQuality: 'hd1080',
+            videoId: 'SECONDVIDEO',
+            channelId: CHANNEL_A
+        });
+
         // Diagnostics copy a sanitized JSON snapshot to the clipboard.
         await popupPage.bringToFront();
         await waitForPopupState(popupPage, 'active');
@@ -417,6 +464,32 @@ test('Chromium extension: settings, forcing, overrides, options, shortcut storag
         await page.evaluate(() => window.__ytmqNavigate('/'));
         await waitForStatus(page, { state: 'inactive', reason: 'not-video' });
 
+        // A strict cap on a freshly opened video must not touch a player the
+        // extension never controlled, even after applying quality earlier.
+        await page.evaluate(() => window.__ytmqSetAvailable(['hd1080', 'hd720', 'large', 'medium']));
+        await setStorage(popupPage, { maxQuality: '144', strictCap: true });
+        await page.waitForTimeout(250);
+        const beforeStrictNav = await playerCallCount(page);
+        await page.evaluate(() => window.__ytmqNavigate('/watch?v=STRICTVIDEO1'));
+        await waitForStatus(page, {
+            state: 'waiting',
+            reason: 'strict-cap-unmet',
+            videoId: 'STRICTVIDEO1'
+        });
+        await page.waitForTimeout(700);
+        assert.equal(await playerCallCount(page), beforeStrictNav,
+            'strict cap on a new video must not call the player');
+        await page.evaluate(() => window.__ytmqSetAvailable([
+            'auto', 'highres', 'hd2160', 'hd1440', 'hd1080', 'hd720',
+            'large', 'medium', 'small', 'tiny'
+        ]));
+        await setStorage(popupPage, { maxQuality: '1080', strictCap: false });
+        await waitForStatus(page, {
+            state: 'active',
+            targetQuality: 'hd1080',
+            videoId: 'STRICTVIDEO1'
+        });
+
         // Invalid stored values are normalized on both sides.
         await page.evaluate(() => window.__ytmqNavigate('/watch?v=FOURTHVIDEO1'));
         await waitForQuality(page, 'hd1080', 15000);
@@ -454,8 +527,23 @@ test('Chromium extension: settings, forcing, overrides, options, shortcut storag
         await embedFrame.waitForFunction(() => {
             const status = window.__ytmqLastStatus && window.__ytmqLastStatus();
             return Boolean(status && status.state === 'active' && status.videoId === 'EMBEDVIDEO77' &&
+                status.targetQuality === 'hd1080' && status.channelId === 'UC1234567890123456789012');
+        }, null, { timeout: 15000 });
+
+        // Channel overrides also apply to embedded players.
+        await setStorage(popupPage, { disabledChannels: [CHANNEL_A] });
+        await embedFrame.waitForFunction(() => {
+            const status = window.__ytmqLastStatus && window.__ytmqLastStatus();
+            return Boolean(status && status.state === 'excluded' && status.reason === 'channel-excluded' &&
+                status.channelId === 'UC1234567890123456789012');
+        }, null, { timeout: 15000 });
+        await setStorage(popupPage, { disabledChannels: [] });
+        await embedFrame.waitForFunction(() => {
+            const status = window.__ytmqLastStatus && window.__ytmqLastStatus();
+            return Boolean(status && status.state === 'active' && status.videoId === 'EMBEDVIDEO77' &&
                 status.targetQuality === 'hd1080');
         }, null, { timeout: 15000 });
+
         assert.deepEqual(hostErrors.filter((entry) => !/favicon/i.test(entry)), []);
         await host.close();
 

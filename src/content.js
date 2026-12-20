@@ -11,24 +11,28 @@
 (function () {
     'use strict';
 
-    const core = globalThis.YTMaxQualityCore;
-    const storage = globalThis.YTMaxQualityStorage;
+    const core = /** @type {CoreApiLike} */ (globalThis.YTMaxQualityCore);
+    const storage = /** @type {StorageHelperLike} */ (globalThis.YTMaxQualityStorage);
 
     if (!core || !storage) return;
 
-    const api = globalThis.browser && globalThis.browser.runtime
+    const api = /** @type {ExtensionApiLike} */ (globalThis.browser && globalThis.browser.runtime
         ? globalThis.browser
-        : globalThis.chrome;
+        : globalThis.chrome);
 
     if (!api || !api.runtime || !api.storage) return;
 
     const MESSAGE = core.MESSAGE;
     const STATUS_WAIT_MS = 400;
+    /** @type {Set<RuntimePortLike>} */
     const openPorts = new Set();
 
+    /** @type {Settings} */
     let settings = core.sanitizeSettings(core.DEFAULT_SETTINGS);
     let settingsLoaded = false;
+    /** @type {Array<() => void> | null} */
     let pendingStatusWaiters = null;
+    /** @type {SanitizedStatus} */
     let lastStatus = core.sanitizeStatus({
         state: settings.enabled ? 'waiting' : 'disabled',
         enabled: settings.enabled,
@@ -41,6 +45,10 @@
         reason: settings.enabled ? 'player-missing' : null
     }, Date.now());
 
+    /**
+     * @param {string} type
+     * @param {unknown} payload
+     */
     function postToPage(type, payload) {
         try {
             window.postMessage(core.createBridgeMessage(type, payload), location.origin);
@@ -69,6 +77,7 @@
         });
     }
 
+    /** @returns {Promise<void>} */
     function requestFreshStatus() {
         return new Promise(function (resolve) {
             if (pendingStatusWaiters) {
@@ -97,6 +106,7 @@
         return status;
     }
 
+    /** @param {RuntimePortLike} port */
     function sendPortStatus(port) {
         try {
             port.postMessage({ type: MESSAGE.STATUS, status: publicStatus() });
@@ -111,6 +121,7 @@
         });
     }
 
+    /** @param {unknown} rawStatus */
     function applyPageStatus(rawStatus) {
         const status = core.sanitizeStatus(rawStatus, Date.now());
         status.enabled = settings.enabled;
@@ -132,11 +143,12 @@
         broadcastStatus();
     }
 
+    /** @param {MessageEvent} event */
     function handlePageMessage(event) {
         if (event.source !== window || event.origin !== location.origin) return;
         if (!core.isBridgeMessage(event.data)) return;
 
-        const data = /** @type {Record<string, any>} */ (event.data);
+        const data = /** @type {Record<string, unknown>} */ (event.data);
 
         if (data.type === MESSAGE.PAGE_READY) {
             if (settingsLoaded) {
@@ -174,6 +186,10 @@
         requestFreshStatus();
     }
 
+    /**
+     * @param {StorageChanges | null | undefined} changes
+     * @param {string} areaName
+     */
     function handleStorageChange(changes, areaName) {
         if (!storage.shouldAcceptArea(areaName, api)) return;
         if (!changes || typeof changes !== 'object') return;
@@ -205,6 +221,7 @@
         requestFreshStatus();
     }
 
+    /** @param {RuntimePortLike} port */
     function attachPort(port) {
         if (!port || port.name !== core.PORT_NAME) return;
 
@@ -218,8 +235,8 @@
 
         if (port.onMessage && typeof port.onMessage.addListener === 'function') {
             port.onMessage.addListener(function (message) {
-                const data = /** @type {Record<string, any>} */ (message);
-                if (!data || typeof data !== 'object' || data.type !== MESSAGE.GET_STATUS) {
+                if (!message || typeof message !== 'object' ||
+                    !('type' in message) || message.type !== MESSAGE.GET_STATUS) {
                     return;
                 }
                 if (!settingsLoaded) return;
@@ -244,9 +261,9 @@
 
     api.runtime.onMessage.addListener(function (message, sender, sendResponse) {
         try {
-            const data = /** @type {Record<string, any>} */ (message);
-            if (!data || typeof data !== 'object' || data.type !== MESSAGE.GET_STATUS) {
-                return;
+            if (!message || typeof message !== 'object' ||
+                !('type' in message) || message.type !== MESSAGE.GET_STATUS) {
+                return false;
             }
 
             /*

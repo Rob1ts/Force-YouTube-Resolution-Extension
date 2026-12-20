@@ -178,6 +178,23 @@ test('channel identifiers accept only canonical IDs or handles', () => {
     assert.equal(core.sanitizeChannelId(null), null);
 });
 
+test('channel exclusions match both canonical IDs and handles', () => {
+    const canonical = 'UC1234567890123456789012';
+    const handle = '@ValidHandle';
+    const handleSettings = { disabledChannels: [handle] };
+    const canonicalSettings = { disabledChannels: [canonical] };
+
+    // A channel skipped while only its @handle was available still matches
+    // once the page exposes the canonical id, and vice versa.
+    assert.equal(core.getExclusionReason(handleSettings, 'video', canonical, handle), 'channel-excluded');
+    assert.equal(core.getExclusionReason(canonicalSettings, 'video', canonical, handle), 'channel-excluded');
+    assert.equal(core.getExclusionReason(handleSettings, 'video', canonical, null), null);
+    assert.equal(core.findChannelOverride(handleSettings, canonical, handle), handle);
+    assert.equal(core.findChannelOverride(canonicalSettings, canonical, handle), canonical);
+    assert.equal(core.findChannelOverride(handleSettings, canonical, null), null);
+    assert.equal(core.getExclusionReason({ disabledChannels: ['@ab'] }, 'video', '@ab', '@ab'), null);
+});
+
 test('exclusions prefer an explicit video override and ignore malformed IDs', () => {
     const settings = {
         disabledVideos: ['dQw4w9WgXcQ'],
@@ -249,6 +266,7 @@ test('sanitizeStatus rebuilds every field and rejects injected markup', () => {
         availableHeights: [2160, 1440],
         videoId: null,
         channelId: null,
+        channelHandle: null,
         reason: null,
         updatedAt: 1234567890
     });
@@ -272,9 +290,25 @@ test('sanitizeStatus accepts auto and clamps video ids', () => {
     assert.equal(status.currentHeight, null);
     assert.equal(status.videoId, 'dQw4w9WgXcQ');
     assert.equal(status.channelId, 'UC1234567890123456789012');
+    assert.equal(status.channelHandle, null);
     assert.equal(status.reason, 'channel-excluded');
     assert.equal(status.targetHeight, 1080);
     assert.ok(core.sanitizeVideoId('a'.repeat(33)) === null);
+
+    const handleStatus = core.sanitizeStatus({
+        state: 'active',
+        channelId: '@ValidHandle'
+    });
+    assert.equal(handleStatus.channelId, '@ValidHandle');
+    assert.equal(handleStatus.channelHandle, '@ValidHandle');
+
+    const aliasStatus = core.sanitizeStatus({
+        state: 'active',
+        channelId: 'UC1234567890123456789012',
+        channelHandle: '@ValidHandle'
+    });
+    assert.equal(aliasStatus.channelId, 'UC1234567890123456789012');
+    assert.equal(aliasStatus.channelHandle, '@ValidHandle');
 });
 
 test('strict-cap and exclusion status reasons round-trip', () => {
@@ -384,6 +418,31 @@ test('storage reads sync first and falls back to local', async () => {
     assert.equal((await storage.readSettings(null)).source, 'default');
 });
 
+test('a failed sync read does not overwrite newer synced settings with local data', async () => {
+    const sync = createStorageArea({ maxQuality: '2160' }, { get: true });
+    const local = createStorageArea({ maxQuality: '720' });
+
+    const loaded = await storage.readSettings({ storage: { sync, local } });
+    assert.equal(loaded.source, 'local');
+    assert.equal(loaded.settings.maxQuality, '720');
+    assert.equal(sync.data.maxQuality, '2160', 'sync must not be seeded after a failed read');
+});
+
+test('one-time migration marker prevents re-seeding sync after it is cleared', async () => {
+    const sync = createStorageArea({});
+    const local = createStorageArea({ maxQuality: '1440' });
+
+    const first = await storage.readSettings({ storage: { sync, local } });
+    assert.equal(first.source, 'local');
+    assert.equal(sync.data.maxQuality, '1440');
+    assert.equal(local.data.syncSeeded, true);
+
+    for (const key of Object.keys(sync.data)) delete sync.data[key];
+    const second = await storage.readSettings({ storage: { sync, local } });
+    assert.equal(second.source, 'local');
+    assert.equal(sync.data.maxQuality, undefined, 'cleared sync must stay cleared');
+});
+
 test('storage writes sanitized settings to sync and local and survives one failed mirror', async () => {
     const sync = createStorageArea({});
     const local = createStorageArea({});
@@ -396,6 +455,7 @@ test('storage writes sanitized settings to sync and local and survives one faile
     });
 
     assert.deepEqual(result.completed, { sync: true, local: true });
+    assert.equal(result.partial, false);
     for (const area of [sync, local]) {
         assert.equal(area.data.maxQuality, '1080');
         assert.equal(area.data.strictCap, true);
@@ -407,13 +467,41 @@ test('storage writes sanitized settings to sync and local and survives one faile
     const workingLocal = createStorageArea({});
     const degraded = await storage.writeSettings({ storage: { sync: failingSync, local: workingLocal } }, { maxQuality: '720' });
     assert.deepEqual(degraded.completed, { sync: false, local: true });
+    assert.equal(degraded.partial, true);
     assert.equal(workingLocal.data.maxQuality, '720');
+    assert.equal(workingLocal.data.syncPending, true);
 
     await assert.rejects(() => storage.writeSettings({ storage: {} }, {}), /storage is unavailable/i);
     await assert.rejects(() => storage.writeSettings({ storage: {
         sync: createStorageArea({}, { set: true }),
         local: createStorageArea({}, { set: true })
     } }, {}), /set failed/);
+});
+
+test('a pending local write is preferred over stale sync and healed on the next read', async () => {
+    const syncFailures = { set: true };
+    const sync = createStorageArea({ maxQuality: '1080' }, syncFailures);
+    const local = createStorageArea({ maxQuality: '1080' });
+
+    const result = await storage.writeSettings({ storage: { sync, local } }, { maxQuality: '720' });
+    assert.deepEqual(result.completed, { sync: false, local: true });
+    assert.equal(local.data.syncPending, true);
+
+    const duringOutage = await storage.readSettings({ storage: { sync, local } });
+    assert.equal(duringOutage.source, 'local');
+    assert.equal(duringOutage.settings.maxQuality, '720');
+    assert.equal(sync.data.maxQuality, '1080');
+
+    syncFailures.set = false;
+    const healed = await storage.readSettings({ storage: { sync, local } });
+    assert.equal(healed.source, 'local');
+    assert.equal(healed.settings.maxQuality, '720');
+    assert.equal(sync.data.maxQuality, '720');
+    assert.equal(local.data.syncPending, false);
+
+    const next = await storage.readSettings({ storage: { sync, local } });
+    assert.equal(next.source, 'sync');
+    assert.equal(next.settings.maxQuality, '720');
 });
 
 test('storage merges storage change events and accepts local or available sync areas', () => {

@@ -148,7 +148,7 @@ async function copyRuntimeFiles(destination) {
 
     for (const file of [
         'core.js', 'storage.js', 'content.js',
-        'popup.html', 'popup.css', 'popup.js',
+        'theme.css', 'popup.html', 'popup.css', 'popup.js',
         'options.html', 'options.css', 'options.js'
     ]) {
         await fs.copyFile(path.join(SRC, file), path.join(destination, file));
@@ -266,7 +266,7 @@ function validateManifest(manifest, browser) {
 async function assertPackagedFiles(directory, manifest) {
     const required = [
         'manifest.json', 'core.js', 'storage.js', 'content.js', 'page.bundle.js',
-        'background.bundle.js', 'popup.html', 'popup.css', 'popup.js',
+        'background.bundle.js', 'theme.css', 'popup.html', 'popup.css', 'popup.js',
         'options.html', 'options.css', 'options.js',
         `_locales/${DEFAULT_LOCALE}/messages.json`
     ];

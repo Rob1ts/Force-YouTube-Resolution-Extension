@@ -183,11 +183,14 @@ Reload a YouTube tab after installing or updating the extension if it shows
 
 ## Privacy and permissions
 
-- **`storage`** stores five values: `enabled`, `maxQuality`, `strictCap`,
+- **`storage`** stores five settings: `enabled`, `maxQuality`, `strictCap`,
   `disabledChannels` and `disabledVideos`. They are read from `storage.sync`
   first when the browser provides it and mirrored to `storage.local` as a
-  fallback. Skipped lists are validated, de-duplicated and capped at 200
-  entries each.
+  fallback. The local copy also keeps two internal bookkeeping flags
+  (`syncPending`, `syncSeeded`) that retry a failed sync mirror and prevent
+  cleared sync data from being re-seeded. Skipped lists are validated,
+  de-duplicated and capped at 200 entries each. Channel overrides match both
+  canonical channel IDs and handles.
 - **`*://*.youtube.com/*`** is the only host permission. The extension does
   nothing on other sites.
 - No analytics, telemetry, tracking, accounts, network requests or remote code.
@@ -223,7 +226,8 @@ two layers:
 - `src/storage.js` is a small shared UMD helper used by the content script,
   popup, options page and background shortcut handler so every entry point
   reads and writes the same five settings through `storage.sync` and
-  `storage.local`.
+  `storage.local`, with local-only bookkeeping flags for retrying a failed
+  sync mirror.
 - `src/background.js` listens for the `toggle-force-quality` command and
   toggles the stored `enabled` value; every open page picks the change up
   through `storage.onChanged`.

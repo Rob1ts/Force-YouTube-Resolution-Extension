@@ -11,7 +11,7 @@
 (function () {
     'use strict';
 
-    const core = globalThis.YTMaxQualityCore;
+    const core = /** @type {CoreApiLike} */ (globalThis.YTMaxQualityCore);
 
     if (!core) return;
 
@@ -24,9 +24,11 @@
 
     const MESSAGE = core.MESSAGE;
 
+    /** @type {Settings} */
     let settings = core.sanitizeSettings(core.DEFAULT_SETTINGS);
     let hasConfig = false;
 
+    /** @type {number | null} */
     let scanTimer = null;
     let scanDeadline = 0;
     let applyingQuality = false;
@@ -36,19 +38,31 @@
     let mismatchSince = 0;
     let appliedForTarget = false;
     let extensionApplied = false;
+    /** @type {string | null} */
     let targetQuality = null;
+    /** @type {PlayerElement | null} */
     let player = null;
+    /** @type {MutationObserver | null} */
     let playerClassObserver = null;
     let wasAdShowing = false;
+    /** @type {string | null} */
     let activeExclusionReason = null;
 
+    /** @type {string | null} */
     let currentVideoId = null;
     let lastPublishedSignature = '';
+    /** @type {number | null} */
     let urlCheckTimer = null;
+    /** @type {number | null} */
     let qualityWatchTimer = null;
+    /** @type {number | null} */
     let readyRetryTimer = null;
     let readyAttempts = 0;
 
+    /**
+     * @param {string} type
+     * @param {unknown} payload
+     */
     function postToContent(type, payload) {
         try {
             window.postMessage(core.createBridgeMessage(type, payload), location.origin);
@@ -64,6 +78,7 @@
         readyRetryTimer = setTimeout(announceReady, Math.min(2000, 150 * readyAttempts));
     }
 
+    /** @returns {string | null} */
     function getVideoId() {
         try {
             const url = new URL(location.href);
@@ -79,24 +94,41 @@
 
     /*
      * Channel identity comes from YouTube's own player response when present,
-     * with a conservative DOM fallback for owner links. Only sanitized IDs or
-     * handles cross the bridge.
+     * with a conservative DOM fallback for owner links. Both the canonical
+     * channel id and the handle are reported when available so overrides match
+     * regardless of which metadata source a later page load exposes. Only
+     * sanitized IDs or handles cross the bridge.
      */
-    function getChannelId() {
+    /** @returns {{ channelId: string | null, channelHandle: string | null }} */
+    function getChannelIdentity() {
+        /** @type {string | null} */
+        let canonical = null;
+        /** @type {string | null} */
+        let handle = null;
+
+        /** @param {unknown} value */
+        function record(value) {
+            const id = core.sanitizeChannelId(value);
+            if (!id) return;
+            if (core.sanitizeChannelHandle(id)) {
+                if (!handle) handle = id;
+            } else if (!canonical) {
+                canonical = id;
+            }
+        }
+
         try {
             const initial = globalThis.ytInitialPlayerResponse;
             const details = initial && initial.videoDetails;
-            const fromDetails = core.sanitizeChannelId(details && details.channelId);
-            if (fromDetails) return fromDetails;
+            record(details && details.channelId);
         } catch (_) { /* fall through to the DOM */ }
 
         try {
             const meta = document.querySelector('meta[itemprop="channelId"]');
-            if (meta) {
-                const fromMeta = core.sanitizeChannelId(meta.getAttribute('content'));
-                if (fromMeta) return fromMeta;
-            }
+            if (meta) record(meta.getAttribute('content'));
+        } catch (_) { /* no channel metadata available */ }
 
+        try {
             const links = document.querySelectorAll(
                 'ytd-watch-metadata #owner a[href], #owner #channel-name a[href], ' +
                 '#upload-info #channel-name a[href]'
@@ -104,25 +136,27 @@
             for (let index = 0; index < links.length; index += 1) {
                 const href = links[index].getAttribute('href') || '';
                 const idMatch = href.match(/^\/channel\/(UC[A-Za-z0-9_-]{22})(?:\/|$)/);
-                if (idMatch) {
-                    const id = core.sanitizeChannelId(idMatch[1]);
-                    if (id) return id;
-                }
+                if (idMatch) record(idMatch[1]);
                 const handleMatch = href.match(/^\/(@[A-Za-z0-9._-]{3,30})(?:\/|$)/);
-                if (handleMatch) {
-                    const handle = core.sanitizeChannelId(handleMatch[1]);
-                    if (handle) return handle;
-                }
+                if (handleMatch) record(handleMatch[1]);
             }
         } catch (_) { /* no channel metadata available */ }
 
-        return null;
+        return {
+            channelId: canonical || handle,
+            channelHandle: handle
+        };
     }
 
     function currentExclusionReason() {
-        return core.getExclusionReason(settings, getVideoId(), getChannelId());
+        const channel = getChannelIdentity();
+        return core.getExclusionReason(settings, getVideoId(), channel.channelId, channel.channelHandle);
     }
 
+    /**
+     * @param {QualityChoice} choice
+     * @returns {string | null}
+     */
     function reasonForChoice(choice) {
         if (choice.exact) return null;
         if (choice.aboveLimit) return 'above-limit-fallback';
@@ -143,7 +177,7 @@
         try {
             const url = new URL(location.href);
             if (url.pathname === '/watch') return getVideoId() !== null;
-            return /^\/(?:shorts|embed|live)\//.test(url.pathname);
+            return /^\/(?:shorts|embed|live)\//.test(url.pathname) && getVideoId() !== null;
         } catch (_) {
             return false;
         }
@@ -165,18 +199,30 @@
         }
     }
 
+    /**
+     * @param {PlayerElement} playerElement
+     * @returns {QualityLevel[]}
+     */
     function readAvailableLevels(playerElement) {
         try {
-            return core.normalizeAvailableLevels(playerElement.getAvailableQualityLevels());
+            const getAvailableLevels = playerElement.getAvailableQualityLevels;
+            if (typeof getAvailableLevels !== 'function') return [];
+            return core.normalizeAvailableLevels(getAvailableLevels.call(playerElement));
         } catch (_) {
             return [];
         }
     }
 
+    /**
+     * @param {PlayerElement} playerElement
+     * @returns {string | null}
+     */
     function readCurrentQuality(playerElement) {
         try {
-            if (typeof playerElement.getPlaybackQuality !== 'function') return null;
-            const quality = playerElement.getPlaybackQuality();
+            const getPlaybackQuality = playerElement.getPlaybackQuality;
+            if (typeof getPlaybackQuality !== 'function') return null;
+            const quality = getPlaybackQuality.call(playerElement);
+            if (typeof quality !== 'string') return null;
             if (quality === 'auto') return 'auto';
             return core.getQuality(quality) ? quality : null;
         } catch (_) {
@@ -184,6 +230,7 @@
         }
     }
 
+    /** @param {PlayerElement | null} playerElement */
     function isAdShowing(playerElement) {
         try {
             return Boolean(playerElement && playerElement.classList &&
@@ -193,6 +240,10 @@
         }
     }
 
+    /**
+     * @param {string | null} currentQuality
+     * @param {string | null} wantedQuality
+     */
     function hasQualityMismatch(currentQuality, wantedQuality) {
         /*
          * "auto" is a mismatch too: YouTube can switch back to automatic
@@ -203,6 +254,10 @@
             currentQuality !== wantedQuality);
     }
 
+    /**
+     * @param {PlayerElement} playerElement
+     * @param {string} quality
+     */
     function applyQuality(playerElement, quality) {
         if (applyingQuality) return false;
         applyingQuality = true;
@@ -244,6 +299,7 @@
      * Without this the player stays pinned at the last forced quality, which
      * makes the toggle look like it did nothing.
      */
+    /** @param {PlayerElement | null} playerElement */
     function releaseQuality(playerElement) {
         if (!playerElement || releasingQuality) return;
         releasingQuality = true;
@@ -278,6 +334,7 @@
         }
     }
 
+    /** @param {PlayerElement | null} playerElement */
     function attachPlayer(playerElement) {
         if (player === playerElement) return;
 
@@ -316,14 +373,20 @@
         scanDeadline = 0;
     }
 
+    /** @param {number} delay */
     function scheduleScan(delay) {
         if (!settings.enabled || !isVideoPage()) return;
         if (scanTimer !== null) clearTimeout(scanTimer);
         scanTimer = setTimeout(scan, delay);
     }
 
+    /**
+     * @param {string} state
+     * @param {string | null} reason
+     */
     function buildStatus(state, reason) {
         const playerElement = getPlayer();
+        const channel = getChannelIdentity();
         const available = playerElement && state !== 'disabled' && state !== 'inactive'
             ? readAvailableLevels(playerElement)
             : [];
@@ -344,11 +407,17 @@
             currentQuality: currentQuality,
             availableHeights: available,
             videoId: getVideoId(),
-            channelId: getChannelId(),
+            channelId: channel.channelId,
+            channelHandle: channel.channelHandle,
             reason: reason
         }, Date.now());
     }
 
+    /**
+     * @param {string} state
+     * @param {string | null} reason
+     * @param {boolean} force
+     */
     function publishStatus(state, reason, force) {
         const status = buildStatus(state, reason);
         const signature = [
@@ -360,6 +429,7 @@
             status.availableHeights.join(','),
             status.videoId || '',
             status.channelId || '',
+            status.channelHandle || '',
             status.reason || ''
         ].join('|');
 
@@ -368,6 +438,7 @@
         postToContent(MESSAGE.STATUS, { status: status });
     }
 
+    /** @param {string} reason */
     function enterExcluded(reason) {
         if (activeExclusionReason !== reason) {
             activeExclusionReason = reason;
@@ -387,6 +458,7 @@
         publishStatus('excluded', reason, true);
     }
 
+    /** @param {boolean} force */
     function publishPlayerState(force) {
         if (!isVideoPage()) {
             publishInactive('not-video');
@@ -424,6 +496,9 @@
                 if (hadApplied) releaseQuality(playerElement);
                 publishStatus('waiting', 'strict-cap-unmet', force);
             } else {
+                targetQuality = null;
+                appliedForTarget = false;
+                resetApplyBackoff();
                 publishStatus('waiting', 'metadata-missing', force);
             }
             return;
@@ -449,10 +524,12 @@
         publishStatus('disabled', null, true);
     }
 
+    /** @param {string | null} [reason] */
     function publishInactive(reason) {
         stopScanning();
         targetQuality = null;
         appliedForTarget = false;
+        extensionApplied = false;
         activeExclusionReason = null;
         resetApplyBackoff();
         disconnectPlayerObserver();
@@ -484,6 +561,7 @@
         if (!playerElement) {
             targetQuality = null;
             appliedForTarget = false;
+            extensionApplied = false;
             resetApplyBackoff();
             publishStatus('waiting', 'player-missing', true);
             if (Date.now() < scanDeadline) scheduleScan(SCAN_INTERVAL_MS);
@@ -661,6 +739,7 @@
         if (scanTimer === null) scan();
     }
 
+    /** @param {boolean} forceReset */
     function beginForCurrentPage(forceReset) {
         const videoId = getVideoId();
 
@@ -675,6 +754,7 @@
         currentVideoId = videoId;
         targetQuality = null;
         appliedForTarget = false;
+        extensionApplied = false;
         activeExclusionReason = null;
         resetApplyBackoff();
         stopScanning();
@@ -782,6 +862,7 @@
         if (scanTimer === null) scheduleScan(50);
     }
 
+    /** @param {unknown} rawSettings */
     function applyConfig(rawSettings) {
         const nextSettings = core.sanitizeSettings(rawSettings);
         const wasEnabled = settings.enabled;
@@ -836,6 +917,7 @@
         scheduleScan(100);
     }
 
+    /** @param {MessageEvent} event */
     function handleBridgeMessage(event) {
         if (event.source !== window || event.origin !== location.origin) return;
         if (!core.isBridgeMessage(event.data)) return;

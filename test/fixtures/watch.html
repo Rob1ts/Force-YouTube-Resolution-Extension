@@ -104,6 +104,25 @@
             document.dispatchEvent(new Event('yt-navigate-finish'));
         };
 
+        window.__ytmqSetChannelHandle = function (handle) {
+            var owner = document.getElementById('owner');
+            if (!owner) {
+                owner = document.createElement('div');
+                owner.id = 'owner';
+                var name = document.createElement('div');
+                name.id = 'channel-name';
+                var link = document.createElement('a');
+                link.id = 'owner-channel-link';
+                link.href = '/';
+                name.appendChild(link);
+                owner.appendChild(name);
+                document.body.appendChild(owner);
+            }
+            var channelLink = document.getElementById('owner-channel-link');
+            if (channelLink) channelLink.setAttribute('href', handle ? '/' + handle : '/');
+            document.dispatchEvent(new Event('yt-navigate-finish'));
+        };
+
         window.__ytmqRangeCalls = function (quality) {
             return window.__ytmqCalls.filter(function (call) {
                 return call.type === 'range' && call.min === quality && call.max === quality;

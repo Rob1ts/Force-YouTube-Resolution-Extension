@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Shared design tokens and base reset for the popup and options pages. */
+:root {
+    color-scheme: dark;
+    --bg: #0c0c0f;
+    --bg-accent: rgba(255, 45, 85, 0.16);
+    --surface: #16161b;
+    --surface-raised: #1d1d24;
+    --surface-soft: #23232b;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text: #f6f6f8;
+    --muted: #a3a3ae;
+    --faint: #72727e;
+    --red: #ff2d55;
+    --red-strong: #ff0033;
+    --green: #35d07f;
+    --amber: #ffb020;
+    --gray: #8e8e9a;
+    --shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+}
+
+@media (prefers-color-scheme: light) {
+    :root {
+        color-scheme: light;
+        --bg: #f7f7f9;
+        --bg-accent: rgba(255, 45, 85, 0.1);
+        --surface: #ffffff;
+        --surface-raised: #f2f2f5;
+        --surface-soft: #ececf1;
+        --border: rgba(15, 15, 20, 0.09);
+        --border-strong: rgba(15, 15, 20, 0.16);
+        --text: #17171c;
+        --muted: #64646f;
+        --faint: #8c8c97;
+        --shadow: 0 16px 34px rgba(22, 22, 30, 0.12);
+    }
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+}

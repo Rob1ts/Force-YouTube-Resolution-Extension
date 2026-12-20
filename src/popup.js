@@ -11,11 +11,11 @@
 (function () {
     'use strict';
 
-    const core = globalThis.YTMaxQualityCore;
-    const storage = globalThis.YTMaxQualityStorage;
-    const api = globalThis.browser && globalThis.browser.runtime
+    const core = /** @type {CoreApiLike} */ (globalThis.YTMaxQualityCore);
+    const storage = /** @type {StorageHelperLike} */ (globalThis.YTMaxQualityStorage);
+    const api = /** @type {ExtensionApiLike} */ (globalThis.browser && globalThis.browser.runtime
         ? globalThis.browser
-        : globalThis.chrome;
+        : globalThis.chrome);
 
     if (!core || !storage || !api) return;
 
@@ -24,37 +24,49 @@
     const STATUS_CLASSES = ['is-active', 'is-fallback', 'is-waiting', 'is-paused', 'is-error'];
 
     const elements = {
-        version: document.getElementById('version'),
-        toggle: document.getElementById('toggle'),
-        toggleLabel: document.getElementById('toggleLabel'),
+        version: /** @type {HTMLElement} */ (document.getElementById('version')),
+        toggle: /** @type {HTMLElement} */ (document.getElementById('toggle')),
+        toggleLabel: /** @type {HTMLElement} */ (document.getElementById('toggleLabel')),
         quality: /** @type {HTMLSelectElement} */ (document.getElementById('quality')),
-        qualityHint: document.getElementById('qualityHint'),
-        strictHint: document.getElementById('strictHint'),
+        qualityHint: /** @type {HTMLElement} */ (document.getElementById('qualityHint')),
+        strictHint: /** @type {HTMLElement} */ (document.getElementById('strictHint')),
         toggleVideoOverride: /** @type {HTMLButtonElement} */ (document.getElementById('toggleVideoOverride')),
         toggleChannelOverride: /** @type {HTMLButtonElement} */ (document.getElementById('toggleChannelOverride')),
-        statusCard: document.getElementById('statusCard'),
-        statusTitle: document.getElementById('statusTitle'),
-        statusDetail: document.getElementById('statusDetail'),
-        statusChip: document.getElementById('statusChip'),
-        statusMeta: document.getElementById('statusMeta'),
-        footer: document.querySelector('.footer'),
-        footerText: document.getElementById('footerText'),
-        openOptions: document.getElementById('openOptions'),
-        copyDiagnostics: document.getElementById('copyDiagnostics')
+        statusCard: /** @type {HTMLElement} */ (document.getElementById('statusCard')),
+        statusTitle: /** @type {HTMLElement} */ (document.getElementById('statusTitle')),
+        statusDetail: /** @type {HTMLElement} */ (document.getElementById('statusDetail')),
+        statusChip: /** @type {HTMLElement} */ (document.getElementById('statusChip')),
+        statusMeta: /** @type {HTMLElement} */ (document.getElementById('statusMeta')),
+        footer: /** @type {HTMLElement} */ (document.querySelector('.footer')),
+        footerText: /** @type {HTMLElement} */ (document.getElementById('footerText')),
+        openOptions: /** @type {HTMLElement} */ (document.getElementById('openOptions')),
+        copyDiagnostics: /** @type {HTMLElement} */ (document.getElementById('copyDiagnostics'))
     };
 
+    /** @type {Settings} */
     let settings = core.sanitizeSettings(core.DEFAULT_SETTINGS);
+    /** @type {TabLike | null} */
     let currentTab = null;
+    /** @type {RuntimePortLike | null} */
     let currentPort = null;
     let connectSequence = 0;
+    /** @type {SanitizedStatus | null} */
     let latestStatus = null;
     let manifestVersion = '';
+    /** @type {number | null} */
     let footerResetTimer = null;
+    /** @type {string | null} */
     let renderedState = null;
+    /** @type {string | null} */
     let renderedMeta = null;
 
+    /**
+     * @param {string} key
+     * @param {string | null} fallback
+     * @param {Record<string, unknown>} [values]
+     */
     function t(key, fallback, values) {
-        let text = fallback;
+        let text = fallback || '';
 
         try {
             const message = api.i18n && typeof api.i18n.getMessage === 'function'
@@ -88,6 +100,10 @@
         document.title = t('extName', document.title);
     }
 
+    /**
+     * @param {Element | null} element
+     * @param {string} text
+     */
     function setText(element, text) {
         /*
          * Only write when the text actually changes: the status card is an
@@ -97,15 +113,18 @@
         if (element && element.textContent !== text) element.textContent = text;
     }
 
+    /** @param {string} text */
     function setChip(text) {
         setText(elements.statusChip, text || '');
         elements.statusChip.hidden = !text;
     }
 
+    /** @param {string} state */
     function setStatusClass(state) {
         if (renderedState === state) return;
         renderedState = state;
 
+        /** @type {Record<string, string>} */
         const classByState = {
             active: 'is-active',
             fallback: 'is-fallback',
@@ -121,6 +140,10 @@
         elements.statusCard.dataset.state = state;
     }
 
+    /**
+     * @param {string} text
+     * @param {unknown} isError
+     */
     function setFooter(text, isError) {
         setText(elements.footerText, text);
         elements.footer.classList.toggle('is-error', Boolean(isError));
@@ -137,6 +160,7 @@
         }
     }
 
+    /** @param {MetaLine[]} lines */
     function setMeta(lines) {
         /*
          * The meta block lives inside the aria-live status card, so rebuilding
@@ -168,7 +192,7 @@
                 });
             } else {
                 const value = document.createElement('strong');
-                value.textContent = line.value;
+                value.textContent = line.value || '';
                 row.appendChild(value);
             }
 
@@ -176,6 +200,7 @@
         });
     }
 
+    /** @param {unknown} value */
     function preferenceLabel(value) {
         const fallback = core.getPreferenceLabel(value);
         return t('pref_' + String(value).replace(/[^A-Za-z0-9]/g, ''), fallback);
@@ -190,11 +215,22 @@
         });
     }
 
+    /** @param {SanitizedStatus | null} status */
+    function channelIdentity(status) {
+        const channelId = status
+            ? (status.channelId || status.channelHandle || null)
+            : null;
+        const channelHandle = status && status.channelHandle ? status.channelHandle : null;
+        return { channelId: channelId, channelHandle: channelHandle };
+    }
+
     function renderOverrideControls() {
         const videoId = latestStatus && latestStatus.videoId ? latestStatus.videoId : null;
-        const channelId = latestStatus && latestStatus.channelId ? latestStatus.channelId : null;
+        const channel = channelIdentity(latestStatus);
         const videoExcluded = Boolean(videoId && settings.disabledVideos.includes(videoId));
-        const channelExcluded = Boolean(channelId && settings.disabledChannels.includes(channelId));
+        const channelExcluded = Boolean(
+            channel.channelId && core.findChannelOverride(settings, channel.channelId, channel.channelHandle)
+        );
 
         elements.toggleVideoOverride.disabled = !videoId;
         elements.toggleVideoOverride.setAttribute('aria-pressed', videoExcluded ? 'true' : 'false');
@@ -205,7 +241,7 @@
                 : t('skipVideo', 'Skip this video')
         );
 
-        elements.toggleChannelOverride.disabled = !channelId;
+        elements.toggleChannelOverride.disabled = !channel.channelId;
         elements.toggleChannelOverride.setAttribute('aria-pressed', channelExcluded ? 'true' : 'false');
         setText(
             elements.toggleChannelOverride,
@@ -250,16 +286,19 @@
         renderOverrideControls();
     }
 
+    /** @param {unknown} id */
     function qualityLabel(id) {
         const fallback = core.formatQuality(id);
         if (!fallback) return t('qualityUnknown', 'unknown quality');
-        return t('quality_' + id, fallback);
+        return t('quality_' + String(id), fallback);
     }
 
+    /** @param {unknown} id */
     function qualityShort(id) {
         return core.formatQualityShort(id) || '';
     }
 
+    /** @param {SanitizedStatus} status */
     function describeActive(status) {
         const target = status.targetQuality ? qualityLabel(status.targetQuality) : null;
         const current = status.currentQuality === 'auto'
@@ -281,6 +320,7 @@
         return t('activeGeneric', 'Forcing your selected maximum resolution.');
     }
 
+    /** @param {SanitizedStatus} status */
     function describeFallback(status) {
         const target = status.targetQuality ? qualityLabel(status.targetQuality) : null;
         const selectedHeight = core.getPreferenceHeight(status.preference);
@@ -305,6 +345,7 @@
         return t('fallbackClosest', 'Using {target}, the closest available quality.', { target: target });
     }
 
+    /** @param {unknown} rawStatus */
     function renderStatus(rawStatus) {
         const status = core.sanitizeStatus(rawStatus, Date.now());
         latestStatus = status;
@@ -341,9 +382,9 @@
                 : t('excludedVideoTitle', 'Video skipped'));
             setText(elements.statusDetail, channelExcluded
                 ? t('excludedChannelDetail',
-                    'YouTube controls quality on this channel. Use the button below to force it again.')
+                    'YouTube controls quality on this channel. Use the button above to force it again.')
                 : t('excludedVideoDetail',
-                    'YouTube controls quality on this video. Use the button below to force it again.'));
+                    'YouTube controls quality on this video. Use the button above to force it again.'));
             setChip('');
         } else if (status.state === 'waiting') {
             let title = t('waitingConnectingTitle', 'Connecting to YouTube…');
@@ -400,6 +441,7 @@
             setChip(qualityShort(status.targetQuality));
         }
 
+        /** @type {MetaLine[]} */
         const metaLines = [];
         if (status.currentQuality) {
             metaLines.push({
@@ -414,7 +456,7 @@
                 label: t('metaAvailable', 'Available'),
                 values: status.availableHeights.map(function (height) {
                     const level = core.getQualityByHeight(height);
-                    return level ? qualityLabel(level.id) : null;
+                    return level ? qualityLabel(level.id) : '';
                 }).filter(Boolean)
             });
         }
@@ -423,6 +465,7 @@
         renderOverrideControls();
     }
 
+    /** @param {unknown} url */
     function isYouTubeUrl(url) {
         if (typeof url !== 'string' || url.length === 0) return false;
         try {
@@ -432,6 +475,7 @@
         }
     }
 
+    /** @param {TabLike | null} tab */
     function renderDisconnected(tab) {
         latestStatus = null;
 
@@ -469,6 +513,7 @@
         };
     }
 
+    /** @param {string} text */
     function copyWithSelection(text) {
         const area = document.createElement('textarea');
         area.value = text;
@@ -511,7 +556,9 @@
      * it is YouTube; otherwise fall back to another open YouTube tab so opening
      * the popup page directly (or before navigating to YouTube) still connects.
      */
+    /** @returns {Promise<TabLike | null>} */
     async function getActiveTab() {
+        /** @type {TabLike | null} */
         let active = null;
 
         try {
@@ -528,7 +575,7 @@
                 return tab && typeof tab.id === 'number' && isYouTubeUrl(tab.url);
             });
             if (youtubeTabs.length > 0) {
-                return youtubeTabs.find(function (tab) { return tab.active; }) || youtubeTabs[0];
+                return youtubeTabs.find(function (tab) { return tab.active; }) || youtubeTabs[0] || null;
             }
         } catch (_) { /* fall back to the active tab */ }
 
@@ -560,6 +607,7 @@
                 return;
             }
 
+            /** @type {RuntimePortLike} */
             let nextPort;
             try {
                 nextPort = api.tabs.connect(tab.id, { name: core.PORT_NAME });
@@ -595,9 +643,12 @@
 
             nextPort.onMessage.addListener(function (message) {
                 if (currentPort !== nextPort) return;
-                if (!message || typeof message !== 'object' || message.type !== MESSAGE.STATUS) return;
+                if (!message || typeof message !== 'object' ||
+                    !('type' in message) || message.type !== MESSAGE.STATUS) {
+                    return;
+                }
                 settle();
-                renderStatus(message.status);
+                renderStatus(/** @type {Record<string, unknown>} */ (message).status);
             });
 
             nextPort.onDisconnect.addListener(function () {
@@ -642,8 +693,15 @@
 
     async function persistSettings() {
         try {
-            await storage.writeSettings(api, settings);
-            setFooter(t('footerSaved', 'Settings are saved automatically'), false);
+            const result = await storage.writeSettings(api, settings);
+            if (result && result.partial) {
+                setFooter(t(
+                    'footerPartialSave',
+                    'Settings saved, but one storage copy failed.'
+                ), true);
+            } else {
+                setFooter(t('footerSaved', 'Settings are saved automatically'), false);
+            }
             requestStatus();
         } catch (_) {
             setFooter(t('footerSaveError', "Couldn't save settings"), true);
@@ -695,13 +753,26 @@
     }
 
     function onToggleChannelOverride() {
-        const channelId = latestStatus && latestStatus.channelId;
-        if (!channelId) return;
+        const channel = channelIdentity(latestStatus);
+        if (!channel.channelId) return;
 
         const list = settings.disabledChannels.slice();
-        const index = list.indexOf(channelId);
-        if (index >= 0) list.splice(index, 1);
-        else list.push(channelId);
+        const existing = core.findChannelOverride(settings, channel.channelId, channel.channelHandle);
+        if (existing) {
+            const identities = [channel.channelId];
+            if (channel.channelHandle && !identities.includes(channel.channelHandle)) {
+                identities.push(channel.channelHandle);
+            }
+            const next = list.filter(function (entry) {
+                return !identities.includes(entry);
+            });
+            list.length = 0;
+            list.push(...next);
+        } else {
+            /* Prefer the handle when known: it survives pages that omit the
+             * canonical id, while canonical+handle pages match either form. */
+            list.push(channel.channelHandle || channel.channelId);
+        }
 
         settings = core.sanitizeSettings({
             enabled: settings.enabled,
@@ -714,6 +785,10 @@
         persistSettings();
     }
 
+    /**
+     * @param {StorageChanges | null | undefined} changes
+     * @param {string} areaName
+     */
     function onStorageChanged(changes, areaName) {
         if (!storage.shouldAcceptArea(areaName, api)) return;
         const nextSettings = storage.settingsFromChanges(settings, changes);
@@ -726,8 +801,9 @@
 
     function onOpenOptions() {
         try {
-            if (!api.runtime.openOptionsPage) throw new Error('unavailable');
-            const result = api.runtime.openOptionsPage();
+            const openOptionsPage = api.runtime.openOptionsPage;
+            if (typeof openOptionsPage !== 'function') throw new Error('unavailable');
+            const result = openOptionsPage.call(api.runtime);
             if (result && typeof result.catch === 'function') {
                 result.catch(function () {
                     setFooter(t('footerOptionsError', "Couldn't open options"), true);

@@ -10,27 +10,34 @@
 (function () {
     'use strict';
 
-    const core = globalThis.YTMaxQualityCore;
-    const storage = globalThis.YTMaxQualityStorage;
-    const api = globalThis.browser && globalThis.browser.runtime
+    const core = /** @type {CoreApiLike} */ (globalThis.YTMaxQualityCore);
+    const storage = /** @type {StorageHelperLike} */ (globalThis.YTMaxQualityStorage);
+    const api = /** @type {ExtensionApiLike} */ (globalThis.browser && globalThis.browser.runtime
         ? globalThis.browser
-        : globalThis.chrome;
+        : globalThis.chrome);
 
     if (!core || !storage || !api) return;
 
     const elements = {
-        strictCap: document.getElementById('strictCap'),
-        videoOverrides: document.getElementById('videoOverrides'),
-        channelOverrides: document.getElementById('channelOverrides'),
-        footer: document.querySelector('.options-footer'),
-        footerText: document.getElementById('footerText')
+        strictCap: /** @type {HTMLElement} */ (document.getElementById('strictCap')),
+        videoOverrides: /** @type {HTMLElement} */ (document.getElementById('videoOverrides')),
+        channelOverrides: /** @type {HTMLElement} */ (document.getElementById('channelOverrides')),
+        footer: /** @type {HTMLElement} */ (document.querySelector('.options-footer')),
+        footerText: /** @type {HTMLElement} */ (document.getElementById('footerText'))
     };
 
+    /** @type {Settings} */
     let settings = core.sanitizeSettings(core.DEFAULT_SETTINGS);
+    /** @type {number | null} */
     let footerResetTimer = null;
 
+    /**
+     * @param {string} key
+     * @param {string | null} fallback
+     * @param {Record<string, unknown>} [values]
+     */
     function t(key, fallback, values) {
-        let text = fallback;
+        let text = fallback || '';
 
         try {
             const message = api.i18n && typeof api.i18n.getMessage === 'function'
@@ -59,6 +66,10 @@
         document.title = t('optionsDocumentTitle', document.title);
     }
 
+    /**
+     * @param {string} text
+     * @param {unknown} isError
+     */
     function setFooter(text, isError) {
         if (elements.footerText.textContent !== text) {
             elements.footerText.textContent = text;
@@ -76,6 +87,13 @@
         }
     }
 
+    /**
+     * @param {HTMLElement} container
+     * @param {string[]} values
+     * @param {string} emptyKey
+     * @param {string} emptyFallback
+     * @param {'disabledChannels' | 'disabledVideos'} listKey
+     */
     function renderList(container, values, emptyKey, emptyFallback, listKey) {
         container.replaceChildren();
 
@@ -129,13 +147,24 @@
 
     async function persistSettings() {
         try {
-            await storage.writeSettings(api, settings);
-            setFooter(t('footerSaved', 'Settings are saved automatically'), false);
+            const result = await storage.writeSettings(api, settings);
+            if (result && result.partial) {
+                setFooter(t(
+                    'footerPartialSave',
+                    'Settings saved, but one storage copy failed.'
+                ), true);
+            } else {
+                setFooter(t('footerSaved', 'Settings are saved automatically'), false);
+            }
         } catch (_) {
             setFooter(t('footerSaveError', "Couldn't save settings"), true);
         }
     }
 
+    /**
+     * @param {'disabledChannels' | 'disabledVideos'} listKey
+     * @param {string} value
+     */
     function removeEntry(listKey, value) {
         const list = settings[listKey].slice();
         const index = list.indexOf(value);
@@ -164,6 +193,10 @@
         persistSettings();
     }
 
+    /**
+     * @param {StorageChanges | null | undefined} changes
+     * @param {string} areaName
+     */
     function onStorageChanged(changes, areaName) {
         if (!storage.shouldAcceptArea(areaName, api)) return;
         const nextSettings = storage.settingsFromChanges(settings, changes);

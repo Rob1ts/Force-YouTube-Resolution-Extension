@@ -28,8 +28,9 @@ function extensionIdFromPublicKey(publicKeyDer) {
  * git). The public key is safe to embed in the manifest.
  *
  * Note: the 0o700 / 0o600 modes are honored on POSIX systems only. On Windows
- * the key file is protected by directory ACLs instead, so do not copy it into
- * synced or shared folders.
+ * Node does not apply restrictive ACLs here, so the key file inherits the
+ * permissions of the user profile directory; do not copy it into synced or
+ * shared folders.
  */
 export async function getOrCreateChromiumKey() {
     await fs.mkdir(KEY_DIR, { recursive: true, mode: 0o700 });

@@ -82,7 +82,7 @@ test('build produces both unpacked trees', async () => {
 
         for (const file of [
             'core.js', 'storage.js', 'content.js', 'page.bundle.js', 'background.bundle.js',
-            'popup.html', 'popup.css', 'popup.js',
+            'theme.css', 'popup.html', 'popup.css', 'popup.js',
             'options.html', 'options.css', 'options.js',
             '_locales/en/messages.json'
         ]) {
@@ -311,12 +311,21 @@ test('workflows pin every action and tool to an immutable version', async () => 
     assert.match(ci, /web-ext@8\.10\.0 lint/);
     assert.match(ci, /firefox-e2e:/);
     assert.match(ci, /browser-actions\/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795/);
+    assert.match(ci, /firefox-version: '\d+\.\d+(?:\.\d+)?'/);
+    assert.doesNotMatch(ci, /firefox-version: '(?:latest|esr)'/);
+    assert.match(ci, /node-version: '\d+\.\d+\.\d+'/);
+    assert.match(ci, /python-version: '\d+\.\d+\.\d+'/);
     assert.match(ci, /selenium==4\.55\.0/);
     assert.match(ci, /python test\/firefox-e2e\.py/);
+    assert.match(ci, /timeout-minutes:/);
+    assert.match(ci, /concurrency:/);
 
     const release = await fs.readFile(path.join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
     assert.match(release, /sha256sum -c SHA256SUMS\.txt/);
     assert.match(release, /force-youtube-resolution-\*-source\.zip/);
+    assert.match(release, /node-version: '\d+\.\d+\.\d+'/);
+    assert.match(release, /timeout-minutes:/);
+    assert.match(release, /concurrency:/);
 });
 
 test('popup and options translation keys resolve in the packaged English locale', async () => {
@@ -329,7 +338,7 @@ test('popup and options translation keys resolve in the packaged English locale'
         const source = (await readDistFile('chromium', `${page}.js`)).toString('utf8');
         const html = (await readDistFile('chromium', `${page}.html`)).toString('utf8');
 
-        for (const match of source.matchAll(/\bt\(\s*'([A-Za-z0-9_]+)'/g)) {
+        for (const match of source.matchAll(/\bt\(\s*['"]([A-Za-z0-9_]+)['"]/g)) {
             if (!match[1].endsWith('_')) used.add(match[1]);
         }
         for (const match of html.matchAll(/data-i18n(?:-aria-label)?="([A-Za-z0-9_]+)"/g)) {

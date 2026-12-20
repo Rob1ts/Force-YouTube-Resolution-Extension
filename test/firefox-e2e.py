@@ -345,8 +345,9 @@ def run():
     print(f"geckodriver: {geckodriver or 'Selenium Manager'}")
     print(f"Mock YouTube: http://www.youtube.com:{port}/")
 
-    driver = make_driver(firefox_binary, geckodriver)
+    driver = None
     try:
+        driver = make_driver(firefox_binary, geckodriver)
         driver.set_script_timeout(10)
         driver.install_addon(str(XPI), temporary=True)
         extension = discover_extension_uuid(driver)
@@ -677,10 +678,11 @@ def run():
         print("\nFirefox E2E passed: synced storage, popup port, strict cap, per-video "
               "and per-channel overrides, options page, toggle, navigation and sanitization.")
     finally:
-        try:
-            driver.quit()
-        except Exception:
-            pass
+        if driver is not None:
+            try:
+                driver.quit()
+            except Exception as error:
+                print(f"Warning: WebDriver did not quit cleanly: {error}", file=sys.stderr)
         server.shutdown()
         server.server_close()
 

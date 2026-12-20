@@ -8,8 +8,56 @@
 type StorageRecord = Record<string, unknown>;
 type StorageChanges = Record<string, { oldValue?: unknown; newValue?: unknown }>;
 
+type QualityLevel = Readonly<{ id: string; height: number; label: string; detail: string }>;
+
+type Settings = {
+    enabled: boolean;
+    maxQuality: string;
+    strictCap: boolean;
+    disabledChannels: string[];
+    disabledVideos: string[];
+};
+
+type QualityChoice = {
+    preference: string;
+    limitHeight: number | null;
+    level: QualityLevel | null;
+    available: QualityLevel[];
+    exact: boolean;
+    aboveLimit: boolean;
+};
+
+type SanitizedStatus = {
+    state: string;
+    enabled: boolean;
+    preference: string;
+    targetQuality: string | null;
+    targetHeight: number | null;
+    currentQuality: string | null;
+    currentHeight: number | null;
+    availableHeights: number[];
+    videoId: string | null;
+    channelId: string | null;
+    channelHandle: string | null;
+    reason: string | null;
+    updatedAt: number;
+};
+
+type AreaReadResult = {
+    ok: boolean;
+    settings: Settings | null;
+    pendingSync: boolean;
+    syncSeeded: boolean;
+};
+
+type MetaLine = {
+    label: string;
+    value?: string;
+    values?: string[];
+};
+
 interface StorageAreaLike {
-    get(keys?: string | string[] | StorageRecord | null): Promise<StorageRecord>;
+    get(keys?: string | readonly string[] | StorageRecord | null): Promise<StorageRecord>;
     set(items: StorageRecord): Promise<void>;
 }
 
@@ -97,7 +145,7 @@ interface CoreApiLike {
         disabledChannels: readonly string[];
         disabledVideos: readonly string[];
     }>;
-    readonly QUALITY_LEVELS: readonly Readonly<{ id: string; height: number; label: string; detail: string }>[];
+    readonly QUALITY_LEVELS: readonly QualityLevel[];
     readonly PREFERENCES: readonly Readonly<{ value: string; label: string; height: number | null }>[];
     readonly STATUS_STATES: readonly string[];
     readonly STATUS_REASONS: readonly string[];
@@ -108,44 +156,20 @@ interface CoreApiLike {
     normalizePreference(value: unknown): string;
     getPreferenceHeight(value: unknown): number | null;
     getPreferenceLabel(value: unknown): string;
-    getQuality(id: unknown): Readonly<{ id: string; height: number; label: string; detail: string }> | null;
-    getQualityByHeight(height: unknown): Readonly<{ id: string; height: number; label: string; detail: string }> | null;
+    getQuality(id: unknown): QualityLevel | null;
+    getQualityByHeight(height: unknown): QualityLevel | null;
     formatQuality(id: unknown): string | null;
     formatQualityShort(id: unknown): string | null;
-    normalizeAvailableLevels(rawLevels: unknown): Readonly<{ id: string; height: number; label: string; detail: string }>[];
-    chooseQuality(rawLevels: unknown, preferenceValue: unknown, strictCap?: unknown): {
-        preference: string;
-        limitHeight: number | null;
-        level: Readonly<{ id: string; height: number; label: string; detail: string }> | null;
-        available: Readonly<{ id: string; height: number; label: string; detail: string }>[];
-        exact: boolean;
-        aboveLimit: boolean;
-    };
+    normalizeAvailableLevels(rawLevels: unknown): QualityLevel[];
+    chooseQuality(rawLevels: unknown, preferenceValue: unknown, strictCap?: unknown): QualityChoice;
     sanitizeChannelId(value: unknown): string | null;
-    sanitizeSettings(rawSettings: unknown): {
-        enabled: boolean;
-        maxQuality: string;
-        strictCap: boolean;
-        disabledChannels: string[];
-        disabledVideos: string[];
-    };
+    sanitizeChannelHandle(value: unknown): string | null;
+    sanitizeSettings(rawSettings: unknown): Settings;
     sanitizeVideoId(value: unknown): string | null;
-    getExclusionReason(settings: unknown, videoId: unknown, channelId: unknown): string | null;
+    findChannelOverride(settings: unknown, channelId: unknown, channelHandle?: unknown): string | null;
+    getExclusionReason(settings: unknown, videoId: unknown, channelId: unknown, channelHandle?: unknown): string | null;
     settingsEqual(left: unknown, right: unknown): boolean;
-    sanitizeStatus(rawStatus: unknown, now?: number): {
-        state: string;
-        enabled: boolean;
-        preference: string;
-        targetQuality: string | null;
-        targetHeight: number | null;
-        currentQuality: string | null;
-        currentHeight: number | null;
-        availableHeights: number[];
-        videoId: string | null;
-        channelId: string | null;
-        reason: string | null;
-        updatedAt: number;
-    };
+    sanitizeStatus(rawStatus: unknown, now?: number): SanitizedStatus;
     isBridgeMessage(value: unknown): boolean;
     createBridgeMessage(type: string, payload: unknown): Record<string, unknown>;
 }
@@ -153,54 +177,28 @@ interface CoreApiLike {
 interface StorageHelperLike {
     readonly SETTINGS_KEYS: readonly string[];
     hasAnySetting(raw: unknown): boolean;
-    pickSettings(rawSettings: unknown): {
-        enabled: boolean;
-        maxQuality: string;
-        strictCap: boolean;
-        disabledChannels: string[];
-        disabledVideos: string[];
-    };
+    pickSettings(rawSettings: unknown): Settings;
     readSettings(api: ExtensionApiLike | null | undefined): Promise<{
-        settings: {
-            enabled: boolean;
-            maxQuality: string;
-            strictCap: boolean;
-            disabledChannels: string[];
-            disabledVideos: string[];
-        };
+        settings: Settings;
         source: string;
     }>;
     writeSettings(api: ExtensionApiLike | null | undefined, rawSettings: unknown): Promise<{
-        settings: {
-            enabled: boolean;
-            maxQuality: string;
-            strictCap: boolean;
-            disabledChannels: string[];
-            disabledVideos: string[];
-        };
+        settings: Settings;
         completed: { sync: boolean; local: boolean };
+        partial: boolean;
     }>;
-    settingsFromChanges(current: unknown, changes: unknown): {
-        enabled: boolean;
-        maxQuality: string;
-        strictCap: boolean;
-        disabledChannels: string[];
-        disabledVideos: string[];
-    };
+    settingsFromChanges(current: unknown, changes: unknown): Settings;
     shouldAcceptArea(areaName: string, api: ExtensionApiLike | null | undefined): boolean;
-    toggleEnabled(rawSettings: unknown): {
-        enabled: boolean;
-        maxQuality: string;
-        strictCap: boolean;
-        disabledChannels: string[];
-        disabledVideos: string[];
-    };
+    toggleEnabled(rawSettings: unknown): Settings;
 }
 
 declare var browser: ExtensionApiLike | undefined;
 declare var chrome: ExtensionApiLike | undefined;
 declare var YTMaxQualityCore: CoreApiLike | undefined;
 declare var YTMaxQualityStorage: StorageHelperLike | undefined;
+declare var ytInitialPlayerResponse: {
+    videoDetails?: { channelId?: unknown };
+} | undefined;
 
 declare function require(id: string): unknown;
 declare var module: { exports: unknown } | undefined;

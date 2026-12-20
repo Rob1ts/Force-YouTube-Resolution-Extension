@@ -125,7 +125,7 @@ async function installMock(page) {
         };
         const area = {
             async get(keys) {
-                if (keys == null) return { ...stored };
+                if (keys === null || keys === undefined) return { ...stored };
                 if (typeof keys === 'string') return { [keys]: stored[keys] };
                 if (Array.isArray(keys)) {
                     const result = {};
