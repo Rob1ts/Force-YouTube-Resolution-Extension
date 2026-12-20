@@ -355,7 +355,7 @@ def run():
     try:
         driver = make_driver(firefox_binary, geckodriver)
         driver.set_script_timeout(10)
-        driver.install_addon(str(XPI), temporary=True)
+        driver.install_web_extension(str(XPI), permanent=False)
         extension = discover_extension_uuid(driver)
         print(f"Extension UUID: {extension['uuid']}")
 

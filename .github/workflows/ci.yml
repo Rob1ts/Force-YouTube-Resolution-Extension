@@ -71,7 +71,8 @@ jobs:
         id: setup-firefox
         uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795 # v1.7.2
         with:
-          firefox-version: '140.0'
+          # Pinned exact current stable release (not the floating "latest" tag).
+          firefox-version: '162.0.1'
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
