@@ -49,6 +49,7 @@ XPI = ROOT / "dist" / f"force-youtube-resolution-firefox-{VERSION}.xpi"
 ADDON_ID = "force-youtube-resolution@local"
 CHANNEL_A = "UC1234567890123456789012"
 CHANNEL_B = "UCabcdefghijklmnopqrstuv"
+SETTING_KEYS = ("enabled", "maxQuality", "strictCap", "disabledChannels", "disabledVideos")
 
 
 class FixtureServer(ThreadingHTTPServer):
@@ -220,6 +221,11 @@ def wait_for_storage(driver, expected, timeout=10, areas=("local", "sync")):
     wait_for(check, timeout, message=f"stored settings {expected} in {areas}")
 
 
+def storage_settings(area):
+    """Return only user-facing settings from a storage area."""
+    return {key: area.get(key) for key in SETTING_KEYS}
+
+
 def write_storage(driver, values):
     """Write settings to both areas, as the extension storage helper does."""
 
@@ -381,7 +387,8 @@ def run():
             "disabledVideos": [],
         })
         stored = read_storage(driver)
-        assert stored["local"] == stored["sync"], f"storage mirror drifted: {stored}"
+        assert storage_settings(stored["local"]) == stored["sync"], f"storage mirror drifted: {stored}"
+        assert stored["local"].get("syncPending") is False, f"unexpected pending sync marker: {stored}"
 
         print("2. Main-world script receives config and forces 1080p")
         driver.switch_to.new_window("tab")
@@ -654,7 +661,7 @@ def run():
         wait_for_popup_active(driver)
         wait_for_storage(driver, {"maxQuality": "1080", "strictCap": False})
         stored = read_storage(driver)
-        assert stored["local"] == stored["sync"], "storage mirror drifted before invalid write"
+        assert storage_settings(stored["local"]) == stored["sync"], "storage mirror drifted before invalid write"
         invalid = '\"><img src=x onerror=alert(1)>'
         write_storage(driver, {"maxQuality": invalid})
         wait_for_storage(driver, {"maxQuality": invalid})
