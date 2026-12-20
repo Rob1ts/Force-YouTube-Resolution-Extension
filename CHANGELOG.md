@@ -78,6 +78,21 @@ each entry are attached to the matching GitHub tag.
 - README now documents the actual settings, permissions, keyboard shortcut,
   options page, store preparation and the five release artifacts, and no longer
   claims a single local-only stored value or omits the source ZIP.
+- Channel skips now match a channel by its canonical `UC…` id or its `@handle`,
+  so an override keeps working when a page exposes only one of the two forms.
+- Storage reads distinguish a failed `storage.sync` read from an empty one, seed
+  sync from local settings only once, and keep a local pending write when the
+  sync mirror fails. The popup and options page warn about a partial save
+  instead of claiming everything was stored.
+- The page script clears its "quality applied" state when a player disappears,
+  a video is excluded, strict mode refuses every level, or the page becomes
+  inactive, so a later video cannot inherit stale state.
+- CI and release workflows pin exact Node, Python and Firefox versions, add job
+  timeouts and concurrency groups, and use GitHub Actions releases that run on
+  Node 24.
+- Copy fixes ("titles" to "videos", "button below" to "button above"), full
+  `strict` TypeScript checking, a shared `src/theme.css` for the duplicated popup
+  and options design tokens, and assorted null-check and packaging-test nits.
 
 ## [2.0.1] - 2026-12-10
 
