@@ -40,7 +40,7 @@ jobs:
         run: npm test
 
       - name: Lint Firefox package
-        run: npx --yes web-ext@8.10.0 lint --source-dir dist/firefox
+        run: npx --yes web-ext@10.10.0 lint --source-dir dist/firefox
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
@@ -72,7 +72,7 @@ jobs:
         uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795 # v1.7.2
         with:
           # Pinned exact current stable release (not the floating "latest" tag).
-          firefox-version: '162.0.1'
+          firefox-version: '162.0.2'
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
