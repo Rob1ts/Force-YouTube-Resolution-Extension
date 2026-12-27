@@ -82,7 +82,7 @@ npm run typecheck
 npm run build
 npm test
 npm run test:e2e
-npx --yes web-ext@8.10.0 lint --source-dir dist/firefox
+npx --yes web-ext@10.10.0 lint --source-dir dist/firefox
 ```
 
 `npm test` includes packaging checks that inspect the archives for secrets,

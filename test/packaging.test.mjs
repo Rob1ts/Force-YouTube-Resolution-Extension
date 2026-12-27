@@ -308,7 +308,7 @@ test('workflows pin every action and tool to an immutable version', async () => 
     }
 
     const ci = await fs.readFile(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
-    assert.match(ci, /web-ext@8\.10\.0 lint/);
+    assert.match(ci, /web-ext@10\.10\.0 lint/);
     assert.match(ci, /firefox-e2e:/);
     assert.match(ci, /browser-actions\/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795/);
     assert.match(ci, /firefox-version: '\d+\.\d+(?:\.\d+)?'/);

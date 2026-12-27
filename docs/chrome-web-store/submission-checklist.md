@@ -17,7 +17,7 @@ decide to publish.
       npm run build
       npm test
       npm run test:e2e
-      npx --yes web-ext@8.10.0 lint --source-dir dist/firefox
+      npx --yes web-ext@10.10.0 lint --source-dir dist/firefox
 
       `python test/firefox-e2e.py` should also pass with Firefox 128+ and
       Selenium installed; CI runs it on every push/PR.
